@@ -2,7 +2,7 @@
 
 La página vive en /avisos de la misma dirección que Frigate y usa su mismo ingreso (solo administradores).
 """
-import html, json, os, secrets, sys, threading, time
+import html, json, os, re, secrets, sys, threading, time
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode
@@ -29,7 +29,7 @@ SENSIBILIDAD = {10: "Alta: detecta cambios chicos", 30: "Media", 50: "Baja: solo
 MENU = """addEventListener("DOMContentLoaded", () => {
   const n = document.createElement("nav");
   n.setAttribute("aria-label", "Avisos y horarios");
-  n.innerHTML = '<a href="/avisos/" style="position:fixed;right:.75rem;bottom:5rem;z-index:50;padding:.6rem 1rem;border-radius:2rem;background:#1d4ed8;color:#fff;font:600 1rem system-ui">Avisos y horarios</a>';
+  n.innerHTML = '<a href="/avisos/" style="position:fixed;right:.75rem;bottom:5rem;z-index:50;padding:.5rem 1rem;border-radius:.5rem;background:hsl(var(--selected));color:hsl(var(--selected-foreground));font:600 .95rem Inter,system-ui">Avisos y horarios</a>';
   document.body.prepend(n);
 });"""
 INICIAL = {
@@ -163,45 +163,77 @@ def desde_formulario(f, c):
     return nuevo
 
 
-def pagina(c, mensaje=""):
-    marca = lambda v: " checked" if v else ""
+TEMA = """<script>
+{ // mismo tema que eligió el usuario en Frigate
+  let t = {}; try { t = JSON.parse(localStorage.getItem("frigate-ui-theme")) || {} } catch {}
+  const oscuro = t.theme === "dark" || (t.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.classList.add(oscuro ? "dark" : "light", ...(t.colorScheme ? [t.colorScheme] : []));
+}</script>"""
+
+
+def hoja_frigate():
+    """Dirección de la hoja de estilos de Frigate; el nombre cambia en cada versión."""
+    try:
+        with urlopen(FRIGATE_WEB + "/", timeout=5) as r:
+            return re.search(r'href="(/assets/index-[^"]+\.css)"', r.read().decode()).group(1)
+    except (OSError, AttributeError):
+        return ""
+
+
+def marco(titulo, contenido, menu=""):
+    """Esqueleto común de las páginas propias, con el estilo de Frigate."""
+    hoja = hoja_frigate()
+    return f"""<!DOCTYPE html><html lang="es-AR"><head><meta charset="utf-8"><title>{titulo}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">{TEMA}
+{f'<link rel="stylesheet" href="{hoja}">' if hoja else ""}<link rel="stylesheet" href="/avisos/estilo.css"></head><body>
+<header class="barra"><a class="boton segundo" href="/">Volver a las cámaras</a><h1>{titulo}</h1></header>
+<div class="cuerpo">{menu}<main>{contenido}</main></div></body></html>"""
+
+
+def fila_numero(k, texto, minimo, maximo, valor):
+    return f"""<div class="fila"><label for="{k}">{texto}</label>
+<input type="number" id="{k}" name="{k}" min="{minimo}" max="{maximo}" value="{valor}" required></div>"""
+
+
+def llave(id, nombre, texto, prendida):
+    return f"""<label class="llave" for="{id}"><input type="checkbox" role="switch" id="{id}" name="{nombre}"{" checked" if prendida else ""}> {texto}</label>"""
+
+
+def pagina(c, mensaje="", mal=False):
     cuando = lambda t: datetime.fromtimestamp(t).strftime("%d/%m a las %H:%M") if t else "todavía ninguno"
     bien = estado["frigate"] and time.time() - estado["frigate"] < 60 and not estado["error"]
-    dias = "".join(f"""<fieldset><legend>{d}</legend>
-<p><input type="checkbox" id="a{i}" name="abierto{i}"{marca(v['abierto'])}> <label for="a{i}">{d}: puede haber gente</label></p>
-<p><label for="d{i}">{d} desde</label> <input type="time" id="d{i}" name="desde{i}" value="{v['desde']}" required>
-<label for="h{i}">{d} hasta</label> <input type="time" id="h{i}" name="hasta{i}" value="{v['hasta']}" required></p></fieldset>"""
+    dias = "".join(f"""<fieldset class="fila"><legend>{d}</legend>
+{llave(f"a{i}", f"abierto{i}", f'Puede haber gente<span class="sr-only"> el {d.lower()}</span>', v["abierto"])}
+<span class="horas"><label for="d{i}">Desde</label> <input type="time" id="d{i}" name="desde{i}" value="{v['desde']}" required>
+<label for="h{i}">hasta</label> <input type="time" id="h{i}" name="hasta{i}" value="{v['hasta']}" required></span></fieldset>"""
                    for i, (d, v) in enumerate(zip(DIAS, c["dias"])))
-    numeros = "".join(f"""<p><label for="{k}">{t}</label><br>
-<input type="number" id="{k}" name="{k}" min="{a}" max="{b}" value="{c[k]}" required></p>""" for k, (t, a, b) in NUMEROS.items())
-    canal = html.escape(c["canal"])
+    numeros = "".join(fila_numero(k, *v, c[k]) for k, v in NUMEROS.items())
     try:
         g = leer_grabacion()
         opciones = {g["sensibilidad"]: f"Otra: {g['sensibilidad']}"} | SENSIBILIDAD
-        grabacion = '<form method="post">' + "".join(f"""<p><label for="{k}">{t}</label><br>
-<input type="number" id="{k}" name="{k}" min="{a}" max="{b}" value="{g[k]}" required></p>""" for k, (t, a, b, _) in GRABACION.items()) + f"""
-<p><label for="sensibilidad">Sensibilidad al movimiento</label><br><select id="sensibilidad" name="sensibilidad">{"".join(
-    f'<option value="{v}"{" selected" if v == g["sensibilidad"] else ""}>{t}</option>' for v, t in opciones.items())}</select></p>
-<p>Al guardar, Frigate se reinicia y deja de grabar por alrededor de un minuto. Si bajás los días, se borra el video más viejo.</p>
-<p><button name="accion" value="grabacion">Guardar grabación y movimiento</button></p></form>"""
+        grabacion = '<form method="post">' + "".join(fila_numero(k, t, a, b, g[k]) for k, (t, a, b, _) in GRABACION.items()) + f"""
+<div class="fila"><label for="sensibilidad">Sensibilidad al movimiento</label><select id="sensibilidad" name="sensibilidad">{"".join(
+    f'<option value="{v}"{" selected" if v == g["sensibilidad"] else ""}>{t}</option>' for v, t in opciones.items())}</select></div>
+<button name="accion" value="grabacion">Guardar grabación y movimiento</button></form>"""
     except Exception:  # Frigate reiniciando: el resto de la página tiene que seguir sirviendo
         grabacion = "<p>Frigate no responde o se está reiniciando. Volvé a cargar la página en un minuto.</p>"
-    return f"""<!DOCTYPE html><html lang="es-AR"><head><meta charset="utf-8"><title>Avisos y horarios</title>
-<meta name="viewport" content="width=device-width, initial-scale=1"><style>
-:root{{color-scheme:light dark}}body{{font:1.1rem/1.5 system-ui;max-width:40rem;margin:auto;padding:1rem}}
-input,button,select{{font:inherit;padding:.5rem}}input[type=checkbox]{{width:1.5rem;height:1.5rem;vertical-align:middle}}
-fieldset{{margin:1rem 0}}[role=status]{{font-weight:bold}}</style></head><body><main>
-<p><a href="/">Volver a las cámaras</a></p><h1>Avisos y horarios</h1><p role="status">{html.escape(mensaje)}</p>
-<p>{"El vigilante está funcionando." if bien else "Atención: el vigilante tiene un problema. " + html.escape(estado["error"])}
+    menu = """<nav class="menu" aria-label="Secciones"><ul><li><a href="#avisos">Avisos</a></li><li><a href="#horarios">Horarios</a></li>
+<li><a href="#grabacion">Grabación</a></li><li><a href="#telefono">Teléfono</a></li></ul></nav>"""
+    return marco("Avisos y horarios", f"""<p role="status" class="mensaje{" mal" if mal else ""}">{html.escape(mensaje)}</p>
+<p class="estado{"" if bien else " mal"}">{"El vigilante está funcionando." if bien else "Atención: el vigilante tiene un problema. " + html.escape(estado["error"])}
 Último aviso: {cuando(estado["aviso"])}.</p>
-<form method="post"><h2>General</h2>
-<p><input type="checkbox" id="activo" name="activo"{marca(c['activo'])}> <label for="activo">Avisar cuando haya una persona fuera de horario</label></p>
-{numeros}<h2>Horario en que puede haber gente</h2>
-<p>Fuera de estas horas llega un aviso. Si un día queda sin marcar, avisa todo el día. Si la hora de cierre es menor que la de apertura, termina al día siguiente.</p>
-{dias}<p><button name="accion" value="guardar">Guardar avisos y horarios</button></p></form>
-<h2>Grabación y movimiento</h2>{grabacion}
-<h2>Teléfono</h2><p>Los avisos llegan a la aplicación ntfy, en el canal <code>{canal}</code>. No compartas ese nombre: quien lo tenga puede leer los avisos.</p>
-<form method="post"><button name="accion" value="probar">Mandar un aviso de prueba</button></form></main></body></html>"""
+<form method="post" style="display:contents">
+<section class="tarjeta" id="avisos"><h2>Avisos</h2><p class="ayuda">Llegan al teléfono cuando hay una persona fuera de horario.</p>
+<div class="fila">{llave("activo", "activo", "Avisar cuando haya una persona fuera de horario", c["activo"])}</div>{numeros}</section>
+<section class="tarjeta" id="horarios"><h2>Horarios</h2><p class="ayuda">Fuera de estas horas llega un aviso. Si un día queda apagado, avisa todo el día. Si la hora de cierre es menor que la de apertura, termina al día siguiente.</p>
+{dias}<button name="accion" value="guardar">Guardar avisos y horarios</button></section></form>
+<section class="tarjeta" id="grabacion"><h2>Grabación y movimiento</h2><p class="ayuda">Al guardar, Frigate se reinicia y deja de grabar por alrededor de un minuto. Si bajás los días, se borra el video más viejo.</p>{grabacion}</section>
+<section class="tarjeta" id="telefono"><h2>Teléfono</h2><p class="ayuda">Los avisos llegan a la aplicación ntfy, en este canal. No compartas el nombre: quien lo tenga puede leer los avisos.</p>
+<p><code>{html.escape(c["canal"])}</code></p><form method="post"><button class="segundo" name="accion" value="probar">Mandar un aviso de prueba</button></form></section>""", menu)
+
+
+def cartel(titulo, texto, boton=""):
+    return marco(titulo, f'<section class="tarjeta"><p>{texto}</p>{boton}</section>')
 
 
 class Web(BaseHTTPRequestHandler):
@@ -225,19 +257,23 @@ class Web(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/menu.js":
             return self.responder(MENU, tipo="text/javascript")
+        if self.path == "/estilo.css":
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "estilo.css"), encoding="utf-8") as f:
+                return self.responder(f.read(), tipo="text/css")
         try:
             if self.es_admin():
                 return self.responder(pagina(leer()))
         except OSError:
-            return self.responder("Frigate se está reiniciando. Volvé a cargar la página en un minuto.", 503)
-        self.responder('<!DOCTYPE html><html lang="es-AR"><title>Hay que ingresar</title><p>Primero ingresá a las cámaras con un usuario administrador y después volvé acá. <a href="/login">Ingresar</a></p></html>', 401)
+            return self.responder(cartel("Un momento", "Frigate se está reiniciando. Volvé a cargar la página en un minuto."), 503)
+        self.responder(cartel("Hay que ingresar", "Primero ingresá a las cámaras con un usuario administrador y después volvé acá.",
+                              '<a class="boton" href="/login">Ingresar</a>'), 401)
 
     def do_POST(self):
         try:
             if self.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin") or not self.es_admin():
                 return self.responder("No permitido", 403)
         except OSError:
-            return self.responder("Frigate se está reiniciando. No se guardó nada.", 503)
+            return self.responder(cartel("Un momento", "Frigate se está reiniciando. No se guardó nada."), 503)
         largo = int(self.headers.get("Content-Length") or 0)
         if largo > 20000:
             return self.responder("Demasiado grande", 413)
@@ -257,9 +293,9 @@ class Web(BaseHTTPRequestHandler):
             guardar(c)
             self.responder(pagina(c, "Cambios guardados."))
         except ValueError as x:
-            self.responder(pagina(c, f"No se guardó. {x}"), 400)
+            self.responder(pagina(c, f"No se guardó. {x}", True), 400)
         except OSError as x:
-            self.responder(pagina(c, f"No se pudo. {x}"), 502)
+            self.responder(pagina(c, f"No se pudo. {x}", True), 502)
 
     def log_message(self, *a):
         pass
