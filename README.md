@@ -34,7 +34,7 @@ Todo el video 3 días, lo que tuvo movimiento 7 días, y las personas y autos de
 ## Avisos fuera de horario
 
 `avisos/` manda un aviso al teléfono cuando hay una persona fuera del horario permitido.
-Los horarios y demás valores se cambian en una página, en la misma dirección de Tailscale pero terminada en `:8443`.
+Los horarios, los días de grabación y la sensibilidad se cambian en "Avisos y horarios", un enlace dentro de la página de Frigate (`/avisos/`). Usa el mismo ingreso que Frigate y necesita Tailscale.
 Los avisos llegan por la aplicación [ntfy](https://ntfy.sh): hay que instalarla y suscribirse al canal que muestra esa página. Por ntfy.sh pasa solo el texto, sin imágenes.
 Prueba: `python3 avisos/avisos.py probar`.
 

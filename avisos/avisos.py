@@ -1,11 +1,16 @@
-"""Avisa al teléfono (ntfy) cuando Frigate ve una persona fuera de horario, y sirve la página de configuración."""
+"""Agregado de Frigate: avisa al teléfono (ntfy) si hay una persona fuera de horario y sirve la página de configuración.
+
+La página vive en /avisos de la misma dirección que Frigate y usa su mismo ingreso (solo administradores).
+"""
 import html, json, os, secrets, sys, threading, time
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 FRIGATE = os.environ.get("FRIGATE_URL", "http://frigate:5000")
+FRIGATE_WEB = os.environ.get("FRIGATE_WEB_URL", "http://frigate:8971")  # con ingreso: dice quién es el usuario
 NTFY = os.environ.get("NTFY_URL", "https://ntfy.sh")
 ARCHIVO = os.environ.get("AVISOS_ARCHIVO", "/datos/avisos.json")
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
@@ -14,6 +19,19 @@ NUMEROS = {  # nombre: (texto, mínimo, máximo)
     "seguridad": ("Seguridad mínima de que es una persona, en porcentaje", 50, 99),
     "pausa": ("Minutos de espera entre un aviso y otro de la misma cámara", 0, 240),
 }
+GRABACION = {  # nombre: (texto, mínimo, máximo, opciones de Frigate que cambia)
+    "todo": ("Días que se guarda todo el video", 0, 60, ["record.continuous.days"]),
+    "movimiento": ("Días que se guarda el video con movimiento", 0, 90, ["record.motion.days"]),
+    "personas": ("Días que se guardan las personas y autos detectados", 1, 365,
+                 ["record.alerts.retain.days", "record.detections.retain.days", "snapshots.retain.default"]),
+}
+SENSIBILIDAD = {10: "Alta: detecta cambios chicos", 30: "Media", 50: "Baja: solo cambios grandes"}
+MENU = """addEventListener("DOMContentLoaded", () => {
+  const n = document.createElement("nav");
+  n.setAttribute("aria-label", "Avisos y horarios");
+  n.innerHTML = '<a href="/avisos/" style="position:fixed;right:.75rem;bottom:5rem;z-index:50;padding:.6rem 1rem;border-radius:2rem;background:#1d4ed8;color:#fff;font:600 1rem system-ui">Avisos y horarios</a>';
+  document.body.prepend(n);
+});"""
 INICIAL = {
     "activo": True, "segundos": 3, "seguridad": 70, "pausa": 10,
     "dias": [{"abierto": d < 6, "desde": "07:00", "hasta": "13:00" if d == 5 else "18:00"} for d in range(7)],
@@ -85,14 +103,53 @@ def vigilar():
         time.sleep(5)
 
 
+def frigate(ruta, metodo="GET", datos=None):
+    pedido = Request(FRIGATE + ruta, json.dumps(datos).encode() if datos is not None else None, {"Content-Type": "application/json"}, method=metodo)
+    with urlopen(pedido, timeout=20) as r:
+        return json.load(r)
+
+
+def leer_grabacion():
+    conf, v = frigate("/api/config"), {}
+    for k, (_, _, _, claves) in GRABACION.items():
+        x = conf
+        for parte in claves[0].split("."):
+            x = x[parte]
+        v[k] = round(x)
+    # shortcut: la sensibilidad es la misma para todas las cámaras, separar cuando una necesite otra
+    v["sensibilidad"] = next(iter(conf["cameras"].values()))["motion"]["contour_area"]
+    return v
+
+
+def numero(f, k, texto, a, b):
+    v = f.get(k, [""])[0]
+    if not v.isdecimal() or not a <= int(v) <= b:
+        raise ValueError(f"{texto}: tiene que ser un número entre {a} y {b}.")
+    return int(v)
+
+
+def cambios_grabacion(f, actual):
+    """Datos para mandarle a Frigate, o {} si no cambió nada. Levanta ValueError con un texto para mostrar."""
+    nuevo = {k: numero(f, k, t, a, b) for k, (t, a, b, _) in GRABACION.items()}
+    nuevo["sensibilidad"] = numero(f, "sensibilidad", "Sensibilidad al movimiento", 1, 500)
+    claves = {k: v[3] for k, v in GRABACION.items()} | {"sensibilidad": ["motion.contour_area"]}
+    datos = {}
+    for k, valor in nuevo.items():
+        for clave in claves[k] if valor != actual[k] else []:
+            *camino, final = clave.split(".")
+            d = datos
+            for parte in camino:
+                d = d.setdefault(parte, {})
+            d[final] = valor
+    return datos
+
+
 def desde_formulario(f, c):
     """Devuelve la configuración nueva o levanta ValueError con un texto para mostrar."""
     uno = lambda k: f.get(k, [""])[0]
     nuevo = {**c, "activo": "activo" in f, "dias": []}
-    for k, (texto, a, b) in NUMEROS.items():
-        if not uno(k).isdecimal() or not a <= int(uno(k)) <= b:
-            raise ValueError(f"{texto}: tiene que ser un número entre {a} y {b}.")
-        nuevo[k] = int(uno(k))
+    for k, limites in NUMEROS.items():
+        nuevo[k] = numero(f, k, *limites)
     for i, dia in enumerate(DIAS):
         horas = []
         for k in ("desde", "hasta"):
@@ -118,44 +175,69 @@ def pagina(c, mensaje=""):
     numeros = "".join(f"""<p><label for="{k}">{t}</label><br>
 <input type="number" id="{k}" name="{k}" min="{a}" max="{b}" value="{c[k]}" required></p>""" for k, (t, a, b) in NUMEROS.items())
     canal = html.escape(c["canal"])
-    return f"""<!DOCTYPE html><html lang="es-AR"><head><meta charset="utf-8"><title>Avisos de las cámaras</title>
+    try:
+        g = leer_grabacion()
+        opciones = {g["sensibilidad"]: f"Otra: {g['sensibilidad']}"} | SENSIBILIDAD
+        grabacion = '<form method="post">' + "".join(f"""<p><label for="{k}">{t}</label><br>
+<input type="number" id="{k}" name="{k}" min="{a}" max="{b}" value="{g[k]}" required></p>""" for k, (t, a, b, _) in GRABACION.items()) + f"""
+<p><label for="sensibilidad">Sensibilidad al movimiento</label><br><select id="sensibilidad" name="sensibilidad">{"".join(
+    f'<option value="{v}"{" selected" if v == g["sensibilidad"] else ""}>{t}</option>' for v, t in opciones.items())}</select></p>
+<p>Al guardar, Frigate se reinicia y deja de grabar por alrededor de un minuto. Si bajás los días, se borra el video más viejo.</p>
+<p><button name="accion" value="grabacion">Guardar grabación y movimiento</button></p></form>"""
+    except Exception:  # Frigate reiniciando: el resto de la página tiene que seguir sirviendo
+        grabacion = "<p>Frigate no responde o se está reiniciando. Volvé a cargar la página en un minuto.</p>"
+    return f"""<!DOCTYPE html><html lang="es-AR"><head><meta charset="utf-8"><title>Avisos y horarios</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"><style>
 :root{{color-scheme:light dark}}body{{font:1.1rem/1.5 system-ui;max-width:40rem;margin:auto;padding:1rem}}
-input,button{{font:inherit;padding:.5rem}}input[type=checkbox]{{width:1.5rem;height:1.5rem;vertical-align:middle}}
+input,button,select{{font:inherit;padding:.5rem}}input[type=checkbox]{{width:1.5rem;height:1.5rem;vertical-align:middle}}
 fieldset{{margin:1rem 0}}[role=status]{{font-weight:bold}}</style></head><body><main>
-<h1>Avisos de las cámaras</h1><p role="status">{html.escape(mensaje)}</p>
+<p><a href="/">Volver a las cámaras</a></p><h1>Avisos y horarios</h1><p role="status">{html.escape(mensaje)}</p>
 <p>{"El vigilante está funcionando." if bien else "Atención: el vigilante tiene un problema. " + html.escape(estado["error"])}
 Último aviso: {cuando(estado["aviso"])}.</p>
 <form method="post"><h2>General</h2>
 <p><input type="checkbox" id="activo" name="activo"{marca(c['activo'])}> <label for="activo">Avisar cuando haya una persona fuera de horario</label></p>
 {numeros}<h2>Horario en que puede haber gente</h2>
 <p>Fuera de estas horas llega un aviso. Si un día queda sin marcar, avisa todo el día. Si la hora de cierre es menor que la de apertura, termina al día siguiente.</p>
-{dias}<p><button name="accion" value="guardar">Guardar cambios</button></p></form>
+{dias}<p><button name="accion" value="guardar">Guardar avisos y horarios</button></p></form>
+<h2>Grabación y movimiento</h2>{grabacion}
 <h2>Teléfono</h2><p>Los avisos llegan a la aplicación ntfy, en el canal <code>{canal}</code>. No compartas ese nombre: quien lo tenga puede leer los avisos.</p>
 <form method="post"><button name="accion" value="probar">Mandar un aviso de prueba</button></form></main></body></html>"""
 
 
 class Web(BaseHTTPRequestHandler):
-    def permitido(self):
-        # solo se llega por "tailscale serve", que pone quién es; sin eso no se entra
-        return bool(self.headers.get("Tailscale-User-Login")) and self.headers.get("Sec-Fetch-Site", "none") in ("none", "same-origin")
+    def es_admin(self):
+        """Le pregunta a Frigate quién es, con la misma sesión del navegador."""
+        try:
+            with urlopen(Request(FRIGATE_WEB + "/api/profile", headers={"Cookie": self.headers.get("Cookie", "")}), timeout=10) as r:
+                return json.load(r).get("role") == "admin"
+        except (HTTPError, ValueError):
+            return False
 
-    def responder(self, texto, codigo=200):
+    def responder(self, texto, codigo=200, tipo="text/html"):
         b = texto.encode()
         self.send_response(codigo)
-        for k, v in {"Content-Type": "text/html; charset=utf-8", "Content-Length": len(b), "Cache-Control": "no-store",
+        for k, v in {"Content-Type": tipo + "; charset=utf-8", "Content-Length": len(b), "Cache-Control": "no-store",
                      "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin"}.items():
             self.send_header(k, str(v))
         self.end_headers()
         self.wfile.write(b)
 
     def do_GET(self):
-        # un enlace desde otra página es navegación normal; el control de origen importa al guardar
-        self.responder(pagina(leer())) if self.headers.get("Tailscale-User-Login") else self.responder("No permitido", 403)
+        if self.path == "/menu.js":
+            return self.responder(MENU, tipo="text/javascript")
+        try:
+            if self.es_admin():
+                return self.responder(pagina(leer()))
+        except OSError:
+            return self.responder("Frigate se está reiniciando. Volvé a cargar la página en un minuto.", 503)
+        self.responder('<!DOCTYPE html><html lang="es-AR"><title>Hay que ingresar</title><p>Primero ingresá a las cámaras con un usuario administrador y después volvé acá. <a href="/login">Ingresar</a></p></html>', 401)
 
     def do_POST(self):
-        if not self.permitido():
-            return self.responder("No permitido", 403)
+        try:
+            if self.headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin") or not self.es_admin():
+                return self.responder("No permitido", 403)
+        except OSError:
+            return self.responder("Frigate se está reiniciando. No se guardó nada.", 503)
         largo = int(self.headers.get("Content-Length") or 0)
         if largo > 20000:
             return self.responder("Demasiado grande", 413)
@@ -164,6 +246,13 @@ class Web(BaseHTTPRequestHandler):
             if f.get("accion") == ["probar"]:
                 mandar(c, "Prueba de las cámaras", "Los avisos funcionan.")
                 return self.responder(pagina(c, "Mandé un aviso de prueba."))
+            if f.get("accion") == ["grabacion"]:
+                datos = cambios_grabacion(f, leer_grabacion())
+                if not datos:
+                    return self.responder(pagina(c, "No había nada para cambiar."))
+                frigate("/api/config/set", "PUT", {"requires_restart": 1, "config_data": datos})
+                frigate("/api/restart", "POST", {})
+                return self.responder(pagina(c, "Cambios guardados. Frigate se está reiniciando."))
             c = desde_formulario(f, c)
             guardar(c)
             self.responder(pagina(c, "Cambios guardados."))
@@ -199,6 +288,12 @@ def probar():
         except ValueError:
             continue
         raise AssertionError(malo)
+    g = {"todo": 3, "movimiento": 7, "personas": 30, "sensibilidad": 10}
+    f = {k: [str(v)] for k, v in g.items()}
+    assert cambios_grabacion(f, g) == {}
+    assert cambios_grabacion({**f, "personas": ["20"], "sensibilidad": ["30"]}, g) == {
+        "record": {"alerts": {"retain": {"days": 20}}, "detections": {"retain": {"days": 20}}},
+        "snapshots": {"retain": {"default": 20}}, "motion": {"contour_area": 30}}
     print("pruebas bien")
 
 

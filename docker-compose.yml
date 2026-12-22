@@ -11,6 +11,7 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - ./config:/config
       - ./grabaciones:/media/frigate
+      - ./frigate-index.html:/opt/frigate/web/index.html:ro
       - type: tmpfs
         target: /tmp/cache
         tmpfs:
