@@ -39,7 +39,8 @@ async function texto() {
           const li = document.createElement("li");
           const hora = new Date(e.start_time * 1000).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false });
           const seguridad = Math.floor((e.data?.top_score || 0) * 100);
-          li.textContent = `${(NOMBRES[e.label] || [e.label])[0]}, desde las ${hora}, hasta ${seguridad} % de seguridad`;
+          const nombre = [e.sub_label].flat()[0];
+          li.textContent = `${nombre ? `Parece ${nombre.replaceAll("_", " ")}, ` : ""}${(NOMBRES[e.label] || [e.label])[0]}, desde las ${hora}, hasta ${seguridad} % de seguridad`;
           return li;
         }));
       } catch {

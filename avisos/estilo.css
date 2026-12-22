@@ -11,7 +11,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .menu ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .25rem }
 .menu a { display: block; padding: .5rem .75rem; border-radius: .5rem; text-decoration: none; font-weight: 500; font-size: .9rem }
 .menu a:hover { background: hsl(var(--secondary)) }
-main { display: grid; gap: 1.5rem; min-width: 0 }
+main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; min-width: 0 }
 .tarjeta { background: hsl(var(--card)); color: hsl(var(--card-foreground)); border: 1px solid hsl(var(--secondary-highlight)); border-radius: .75rem; padding: 1.25rem }
 .tarjeta h2 { margin: 0 0 .25rem; font-size: 1.125rem; font-weight: 600 }
 .ayuda { margin: 0 0 1rem; font-size: .9rem; color: hsl(var(--primary-variant)) }
@@ -48,3 +48,6 @@ code { display: inline-block; padding: .25rem .5rem; border-radius: .375rem; bac
 .lista { margin: .5rem 0 0; padding: 0; list-style: none }
 .lista li { padding: .5rem 0; border-top: 1px solid hsl(var(--secondary-highlight)) }
 .lista li::first-letter { text-transform: uppercase }
+.barra + .cuerpo [hidden] { display: none }
+input[type=text], input[type=file] { box-sizing: border-box; flex: 1 1 14rem; min-width: 0; min-height: 2.75rem; padding: .5rem .75rem; font: inherit; color: hsl(var(--foreground)); background: hsl(var(--background)); border: 1px solid hsl(var(--neutral)); border-radius: .5rem }
+.fila button { margin: 0 }

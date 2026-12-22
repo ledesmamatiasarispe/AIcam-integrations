@@ -38,7 +38,8 @@ MENU = """addEventListener("DOMContentLoaded", () => {
   }
   document.body.prepend(n);
 });"""
-ESTATICOS = {"/estilo.css": "text/css", "/ia.js": "text/javascript"}
+ESTATICOS = {"/estilo.css": "text/css", "/ia.js": "text/javascript", "/caras.js": "text/javascript"}
+DIAS_RECORTES = 30  # las caras sin nombre que guarda Frigate se borran después de estos días
 INICIAL = {
     "activo": True, "segundos": 3, "seguridad": 70, "pausa": 10,
     "dias": [{"abierto": d < 6, "desde": "07:00", "hasta": "13:00" if d == 5 else "18:00"} for d in range(7)],
@@ -83,12 +84,30 @@ def mandar(c, titulo, texto):
     urlopen(Request(NTFY, cuerpo, {"Content-Type": "application/json"}), timeout=15).close()
 
 
+def quien(e):
+    """Texto del aviso: el nombre si Frigate reconoció la cara. No reconocerla no prueba que sea un extraño."""
+    n = e.get("sub_label")
+    n = n[0] if isinstance(n, list) else n
+    return f"Parece {n.replace('_', ' ')}" if n else "Persona sin reconocer"
+
+
+def recortes_viejos(archivos, ahora):
+    """Los nombres empiezan con la hora de la detección: 1797946932.23-abc123-..."""
+    viejos = []
+    for a in archivos:
+        m = re.match(r"\d{9,}", a)
+        if m and ahora - int(m[0]) > DIAS_RECORTES * 86400:
+            viejos.append(a)
+    return viejos
+
+
 def pedir_eventos(**filtro):
     with urlopen(f"{FRIGATE}/api/events?" + urlencode({"labels": "person", "limit": 100, **filtro}), timeout=10) as r:
         return json.load(r)
 
 
 def vigilar():
+    limpieza = 0
     avisados, ultimo = {}, {}  # id del evento -> hora; cámara -> hora del último aviso
     while True:
         try:
@@ -100,9 +119,14 @@ def vigilar():
                 if e["id"] in avisados or ahora - ultimo.get(cam, 0) < c["pausa"] * 60 or not merece_aviso(c, e, ahora):
                     continue
                 hora = datetime.fromtimestamp(e["start_time"]).strftime("%H:%M")
-                mandar(c, "Persona fuera de horario", f"Cámara {cam}. Apareció a las {hora}.")
+                mandar(c, "Persona fuera de horario", f"{quien(e)}. Cámara {cam}. Apareció a las {hora}.")
                 avisados[e["id"]] = ultimo[cam] = estado["aviso"] = ahora
             avisados = {i: h for i, h in avisados.items() if ahora - h < 86400 or i in eventos}
+            if ahora - limpieza > 3600:
+                limpieza = ahora
+                viejos = recortes_viejos(frigate("/api/faces").get("train", []), ahora)
+                if viejos:
+                    frigate("/api/faces/train/delete", "POST", {"ids": viejos})
             estado["error"] = ""
         except Exception as x:  # sin red o Frigate reiniciando: se reintenta, el aviso no se pierde
             estado["error"] = str(x)
@@ -124,6 +148,7 @@ def leer_grabacion():
             x = x[parte]
         v[k] = round(x)
     # shortcut: la sensibilidad es la misma para todas las cámaras, separar cuando una necesite otra
+    v["caras"] = int(conf["face_recognition"]["enabled"])
     v["sensibilidad"] = next(iter(conf["cameras"].values()))["motion"]["contour_area"]
     return v
 
@@ -139,7 +164,8 @@ def cambios_grabacion(f, actual):
     """Datos para mandarle a Frigate, o {} si no cambió nada. Levanta ValueError con un texto para mostrar."""
     nuevo = {k: numero(f, k, t, a, b) for k, (t, a, b, _) in GRABACION.items()}
     nuevo["sensibilidad"] = numero(f, "sensibilidad", "Sensibilidad al movimiento", 1, 500)
-    claves = {k: v[3] for k, v in GRABACION.items()} | {"sensibilidad": ["motion.contour_area"]}
+    nuevo["caras"] = int("caras" in f)
+    claves = {k: v[3] for k, v in GRABACION.items()} | {"sensibilidad": ["motion.contour_area"], "caras": ["face_recognition.enabled"]}
     datos = {}
     for k, valor in nuevo.items():
         for clave in claves[k] if valor != actual[k] else []:
@@ -147,7 +173,7 @@ def cambios_grabacion(f, actual):
             d = datos
             for parte in camino:
                 d = d.setdefault(parte, {})
-            d[final] = valor
+            d[final] = bool(valor) if k == "caras" else valor
     return datos
 
 
@@ -221,11 +247,12 @@ def pagina(c, mensaje="", mal=False):
         grabacion = '<form method="post">' + "".join(fila_numero(k, t, a, b, g[k]) for k, (t, a, b, _) in GRABACION.items()) + f"""
 <div class="fila"><label for="sensibilidad">Sensibilidad al movimiento</label><select id="sensibilidad" name="sensibilidad">{"".join(
     f'<option value="{v}"{" selected" if v == g["sensibilidad"] else ""}>{t}</option>' for v, t in opciones.items())}</select></div>
-<button name="accion" value="grabacion">Guardar grabación y movimiento</button></form>"""
+<div class="fila">{llave("caras", "caras", "Reconocer caras", g["caras"])}</div>
+<button name="accion" value="grabacion">Guardar grabación y detección</button></form>"""
     except Exception:  # Frigate reiniciando: el resto de la página tiene que seguir sirviendo
         grabacion = "<p>Frigate no responde o se está reiniciando. Volvé a cargar la página en un minuto.</p>"
     menu = """<nav class="menu" aria-label="Secciones"><ul><li><a href="#avisos">Avisos</a></li><li><a href="#horarios">Horarios</a></li>
-<li><a href="#grabacion">Grabación</a></li><li><a href="#telefono">Teléfono</a></li><li><a href="/avisos/ia">Lo que ve la IA</a></li></ul></nav>"""
+<li><a href="#grabacion">Grabación</a></li><li><a href="#telefono">Teléfono</a></li><li><a href="/avisos/ia">Lo que ve la IA</a></li><li><a href="/avisos/caras">Caras</a></li></ul></nav>"""
     return marco("Avisos y horarios", f"""<p role="status" class="mensaje{" mal" if mal else ""}">{html.escape(mensaje)}</p>
 <p class="estado{"" if bien else " mal"}">{"El vigilante está funcionando." if bien else "Atención: el vigilante tiene un problema. " + html.escape(estado["error"])}
 Último aviso: {cuando(estado["aviso"])}.</p>
@@ -234,7 +261,7 @@ def pagina(c, mensaje="", mal=False):
 <div class="fila">{llave("activo", "activo", "Avisar cuando haya una persona fuera de horario", c["activo"])}</div>{numeros}</section>
 <section class="tarjeta" id="horarios"><h2>Horarios</h2><p class="ayuda">Fuera de estas horas llega un aviso. Si un día queda apagado, avisa todo el día. Si la hora de cierre es menor que la de apertura, termina al día siguiente.</p>
 {dias}<button name="accion" value="guardar">Guardar avisos y horarios</button></section></form>
-<section class="tarjeta" id="grabacion"><h2>Grabación y movimiento</h2><p class="ayuda">Al guardar, Frigate se reinicia y deja de grabar por alrededor de un minuto. Si bajás los días, se borra el video más viejo.</p>{grabacion}</section>
+<section class="tarjeta" id="grabacion"><h2>Grabación y detección</h2><p class="ayuda">Al guardar, Frigate se reinicia y deja de grabar por alrededor de un minuto. Si bajás los días, se borra el video más viejo.</p>{grabacion}</section>
 <section class="tarjeta" id="telefono"><h2>Teléfono</h2><p class="ayuda">Los avisos llegan a la aplicación ntfy, en este canal. No compartas el nombre: quien lo tenga puede leer los avisos.</p>
 <p><code>{html.escape(c["canal"])}</code></p><form method="post"><button class="segundo" name="accion" value="probar">Mandar un aviso de prueba</button></form></section>""", menu)
 
@@ -246,7 +273,7 @@ def pagina_ia():
         return cartel("Lo que ve la IA", "Frigate no responde o se está reiniciando. Volvé a cargar la página en un minuto.")
     opciones = "".join(f"<option>{html.escape(n)}</option>" for n in camaras)
     menu = """<nav class="menu" aria-label="Secciones"><ul><li><a href="/avisos/ia" aria-current="page">Lo que ve la IA</a></li>
-<li><a href="/avisos/">Avisos y horarios</a></li></ul></nav>"""
+<li><a href="/avisos/caras">Caras</a></li><li><a href="/avisos/">Avisos y horarios</a></li></ul></nav>"""
     return marco("Lo que ve la IA", f"""<section class="tarjeta"><h2>En vivo</h2>
 <p class="ayuda">Cada recuadro es algo que la IA reconoció, con su nombre y su seguridad.</p>
 <img class="video" id="video" alt="Imagen en vivo con recuadros. Lo detectado está escrito abajo."><p class="ayuda" id="falla"></p>
@@ -257,6 +284,25 @@ def pagina_ia():
 <div class="fila">{llave("movimiento", "movimiento", "Marcar dónde hay movimiento", False)}</div>
 <div class="fila">{llave("zonas", "zonas", "Marcar las partes de la imagen que está analizando", False)}</div></section>
 <script src="/avisos/ia.js"></script>""", menu)
+
+
+def pagina_caras():
+    try:
+        prendido = frigate("/api/config")["face_recognition"]["enabled"]
+    except Exception:
+        return cartel("Caras", "Frigate no responde o se está reiniciando. Volvé a cargar la página en un minuto.")
+    if not prendido:
+        return cartel("Caras", "El reconocimiento de caras está apagado. Se prende en Avisos y horarios, en la parte de Grabación.",
+                      '<a class="boton" href="/avisos/#grabacion">Ir a prenderlo</a>')
+    menu = """<nav class="menu" aria-label="Secciones"><ul><li><a href="/avisos/caras" aria-current="page">Caras</a></li>
+<li><a href="/avisos/ia">Lo que ve la IA</a></li><li><a href="/avisos/">Avisos y horarios</a></li></ul></nav>"""
+    return marco("Caras", f"""<p role="status" class="mensaje" id="mensaje"></p>
+<section class="tarjeta"><h2>Cargar una persona</h2><p class="ayuda">Una sola persona por foto, de frente y con buena luz. Conviene cargar varias. Pedile permiso antes: las fotos quedan solo en esta PC.</p>
+<form id="cargar"><div class="fila"><label for="nombre">Nombre</label><input type="text" id="nombre" maxlength="40" autocomplete="off" required></div>
+<div class="fila"><label for="fotos">Fotos</label><input type="file" id="fotos" accept="image/*" multiple required></div><button>Cargar fotos</button></form></section>
+<section class="tarjeta"><h2>Personas cargadas</h2><p id="vacio">Todavía no hay ninguna.</p><ul class="lista" id="personas"></ul></section>
+<section class="tarjeta"><h2>Caras vistas</h2><p id="recortes"></p><p class="ayuda">Frigate guarda recortes de las últimas caras que analiza. Se borran solos a los {DIAS_RECORTES} días.</p>
+<a class="boton segundo" href="/faces">Verlos en Frigate</a></section><script src="/avisos/caras.js"></script>""", menu)
 
 
 def cartel(titulo, texto, boton=""):
@@ -289,7 +335,7 @@ class Web(BaseHTTPRequestHandler):
                 return self.responder(f.read(), tipo=ESTATICOS[self.path])
         try:
             if self.es_admin():
-                return self.responder(pagina_ia() if self.path == "/ia" else pagina(leer()))
+                return self.responder({"/ia": pagina_ia, "/caras": pagina_caras}.get(self.path, lambda: pagina(leer()))())
         except OSError:
             return self.responder(cartel("Un momento", "Frigate se está reiniciando. Volvé a cargar la página en un minuto."), 503)
         self.responder(cartel("Hay que ingresar", "Primero ingresá a las cámaras con un usuario administrador y después volvé acá.",
@@ -351,12 +397,15 @@ def probar():
         except ValueError:
             continue
         raise AssertionError(malo)
-    g = {"todo": 3, "movimiento": 7, "personas": 30, "sensibilidad": 10}
-    f = {k: [str(v)] for k, v in g.items()}
+    g = {"todo": 3, "movimiento": 7, "personas": 30, "sensibilidad": 10, "caras": 0}
+    f = {k: [str(v)] for k, v in g.items() if k != "caras"}
     assert cambios_grabacion(f, g) == {}
     assert cambios_grabacion({**f, "personas": ["20"], "sensibilidad": ["30"]}, g) == {
         "record": {"alerts": {"retain": {"days": 20}}, "detections": {"retain": {"days": 20}}},
         "snapshots": {"retain": {"default": 20}}, "motion": {"contour_area": 30}}
+    assert cambios_grabacion({**f, "caras": ["on"]}, g) == {"face_recognition": {"enabled": True}}
+    assert quien({"sub_label": "Ana_Paz"}) == "Parece Ana Paz" and quien({"sub_label": None}) == "Persona sin reconocer"
+    assert recortes_viejos(["1000000000.5-ab-x.webp", "1797946932.2-cd-x.webp", "raro.webp"], 1797946999) == ["1000000000.5-ab-x.webp"]
     print("pruebas bien")
 
 

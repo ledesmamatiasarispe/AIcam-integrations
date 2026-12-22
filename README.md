@@ -42,7 +42,12 @@ Prueba: `python3 avisos/avisos.py probar`.
 
 El enlace "Lo que ve la IA" (`/avisos/ia`) muestra la cámara en vivo con los recuadros de la detección, y lo mismo escrito para lector de pantalla.
 
+## Caras
+
+Usa el reconocimiento de caras de Frigate, que corre en la misma PC. Viene apagado: se prende en "Avisos y horarios" y las personas se cargan en "Caras" (`/avisos/caras`).
+Cargar solo a quien dio permiso. Los recortes de caras sin nombre se borran a los 30 días.
+
 ## Agregar otra cámara
 
-En `config/config.yml`, copiar los bloques `camara1` y `camara1_sub` con otro nombre, y sumar su dirección y su clave al `.env` con nombres que empiecen con `FRIGATE_`.
-Las direcciones de `ch1/main` y `ch1/sub` son de EZVIZ y Hikvision; en otras marcas cambian.
+En `config/config.yml`, copiar los bloques `camara1` con otro nombre, y sumar su dirección y su clave al `.env` con nombres que empiecen con `FRIGATE_`.
+La dirección `ch1/main` es de EZVIZ y Hikvision; en otras marcas cambia.

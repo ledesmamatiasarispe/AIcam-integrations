@@ -19,8 +19,6 @@ go2rtc:
   streams:
     camara1:
       - rtsp://admin:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_CAM1_HOST}:554/ch1/main
-    camara1_sub:
-      - rtsp://admin:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_CAM1_HOST}:554/ch1/sub
 record:
   enabled: true
   continuous:
@@ -37,6 +35,11 @@ snapshots:
   enabled: true
   retain:
     default: 30
+# se prende desde la página Avisos y horarios
+face_recognition:
+  enabled: false
+  model_size: small
+  save_attempts: 50
 objects:
   track:
     - person
@@ -49,13 +52,10 @@ cameras:
       inputs:
         - path: rtsp://127.0.0.1:8554/camara1
           input_args: preset-rtsp-restream
-          roles: [record]
-        - path: rtsp://127.0.0.1:8554/camara1_sub
-          input_args: preset-rtsp-restream
-          roles: [detect]
+          roles: [record, detect]
     detect:
       enabled: true
-      width: 512
-      height: 288
+      width: 1280
+      height: 720
       fps: 5
 version: 0.18-0
