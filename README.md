@@ -38,6 +38,10 @@ Los horarios, los días de grabación y la sensibilidad se cambian en "Avisos y 
 Los avisos llegan por la aplicación [ntfy](https://ntfy.sh): hay que instalarla y suscribirse al canal que muestra esa página. Por ntfy.sh pasa solo el texto, sin imágenes.
 Prueba: `python3 avisos/avisos.py probar`.
 
+## Lo que ve la IA
+
+El enlace "Lo que ve la IA" (`/avisos/ia`) muestra la cámara en vivo con los recuadros de la detección, y lo mismo escrito para lector de pantalla.
+
 ## Agregar otra cámara
 
 En `config/config.yml`, copiar los bloques `camara1` y `camara1_sub` con otro nombre, y sumar su dirección y su clave al `.env` con nombres que empiecen con `FRIGATE_`.

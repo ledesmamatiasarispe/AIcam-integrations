@@ -28,10 +28,17 @@ GRABACION = {  # nombre: (texto, mínimo, máximo, opciones de Frigate que cambi
 SENSIBILIDAD = {10: "Alta: detecta cambios chicos", 30: "Media", 50: "Baja: solo cambios grandes"}
 MENU = """addEventListener("DOMContentLoaded", () => {
   const n = document.createElement("nav");
-  n.setAttribute("aria-label", "Avisos y horarios");
-  n.innerHTML = '<a href="/avisos/" style="position:fixed;right:.75rem;bottom:5rem;z-index:50;padding:.5rem 1rem;border-radius:.5rem;background:hsl(var(--selected));color:hsl(var(--selected-foreground));font:600 .95rem Inter,system-ui">Avisos y horarios</a>';
+  n.setAttribute("aria-label", "Avisos y detección");
+  n.style = "position:fixed;right:.75rem;bottom:5rem;z-index:50;display:grid;gap:.5rem;justify-items:end";
+  for (const [ruta, texto] of [["/avisos/ia", "Lo que ve la IA"], ["/avisos/", "Avisos y horarios"]]) {
+    const a = document.createElement("a");
+    a.href = ruta; a.textContent = texto;
+    a.style = "padding:.5rem 1rem;border-radius:.5rem;background:hsl(var(--selected));color:hsl(var(--selected-foreground));font:600 .95rem Inter,system-ui";
+    n.append(a);
+  }
   document.body.prepend(n);
 });"""
+ESTATICOS = {"/estilo.css": "text/css", "/ia.js": "text/javascript"}
 INICIAL = {
     "activo": True, "segundos": 3, "seguridad": 70, "pausa": 10,
     "dias": [{"abierto": d < 6, "desde": "07:00", "hasta": "13:00" if d == 5 else "18:00"} for d in range(7)],
@@ -218,7 +225,7 @@ def pagina(c, mensaje="", mal=False):
     except Exception:  # Frigate reiniciando: el resto de la página tiene que seguir sirviendo
         grabacion = "<p>Frigate no responde o se está reiniciando. Volvé a cargar la página en un minuto.</p>"
     menu = """<nav class="menu" aria-label="Secciones"><ul><li><a href="#avisos">Avisos</a></li><li><a href="#horarios">Horarios</a></li>
-<li><a href="#grabacion">Grabación</a></li><li><a href="#telefono">Teléfono</a></li></ul></nav>"""
+<li><a href="#grabacion">Grabación</a></li><li><a href="#telefono">Teléfono</a></li><li><a href="/avisos/ia">Lo que ve la IA</a></li></ul></nav>"""
     return marco("Avisos y horarios", f"""<p role="status" class="mensaje{" mal" if mal else ""}">{html.escape(mensaje)}</p>
 <p class="estado{"" if bien else " mal"}">{"El vigilante está funcionando." if bien else "Atención: el vigilante tiene un problema. " + html.escape(estado["error"])}
 Último aviso: {cuando(estado["aviso"])}.</p>
@@ -230,6 +237,26 @@ def pagina(c, mensaje="", mal=False):
 <section class="tarjeta" id="grabacion"><h2>Grabación y movimiento</h2><p class="ayuda">Al guardar, Frigate se reinicia y deja de grabar por alrededor de un minuto. Si bajás los días, se borra el video más viejo.</p>{grabacion}</section>
 <section class="tarjeta" id="telefono"><h2>Teléfono</h2><p class="ayuda">Los avisos llegan a la aplicación ntfy, en este canal. No compartas el nombre: quien lo tenga puede leer los avisos.</p>
 <p><code>{html.escape(c["canal"])}</code></p><form method="post"><button class="segundo" name="accion" value="probar">Mandar un aviso de prueba</button></form></section>""", menu)
+
+
+def pagina_ia():
+    try:
+        camaras = list(frigate("/api/config")["cameras"])
+    except Exception:
+        return cartel("Lo que ve la IA", "Frigate no responde o se está reiniciando. Volvé a cargar la página en un minuto.")
+    opciones = "".join(f"<option>{html.escape(n)}</option>" for n in camaras)
+    menu = """<nav class="menu" aria-label="Secciones"><ul><li><a href="/avisos/ia" aria-current="page">Lo que ve la IA</a></li>
+<li><a href="/avisos/">Avisos y horarios</a></li></ul></nav>"""
+    return marco("Lo que ve la IA", f"""<section class="tarjeta"><h2>En vivo</h2>
+<p class="ayuda">Cada recuadro es algo que la IA reconoció, con su nombre y su seguridad.</p>
+<img class="video" id="video" alt="Imagen en vivo con recuadros. Lo detectado está escrito abajo."><p class="ayuda" id="falla"></p>
+<p class="resumen" id="resumen" role="status" aria-live="polite">Cargando.</p><ul class="lista" id="detalle" aria-label="Detalle de lo detectado"></ul></section>
+<section class="tarjeta"><h2>Opciones</h2><p class="ayuda">Cambian solo lo que se muestra acá, no la grabación ni los avisos.</p>
+<div class="fila"><label for="camara">Cámara</label><select id="camara">{opciones}</select></div>
+<div class="fila">{llave("voz", "voz", "Que el lector de pantalla anuncie los cambios", True)}</div>
+<div class="fila">{llave("movimiento", "movimiento", "Marcar dónde hay movimiento", False)}</div>
+<div class="fila">{llave("zonas", "zonas", "Marcar las partes de la imagen que está analizando", False)}</div></section>
+<script src="/avisos/ia.js"></script>""", menu)
 
 
 def cartel(titulo, texto, boton=""):
@@ -257,12 +284,12 @@ class Web(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/menu.js":
             return self.responder(MENU, tipo="text/javascript")
-        if self.path == "/estilo.css":
-            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "estilo.css"), encoding="utf-8") as f:
-                return self.responder(f.read(), tipo="text/css")
+        if self.path in ESTATICOS:
+            with open(os.path.dirname(os.path.abspath(__file__)) + self.path, encoding="utf-8") as f:
+                return self.responder(f.read(), tipo=ESTATICOS[self.path])
         try:
             if self.es_admin():
-                return self.responder(pagina(leer()))
+                return self.responder(pagina_ia() if self.path == "/ia" else pagina(leer()))
         except OSError:
             return self.responder(cartel("Un momento", "Frigate se está reiniciando. Volvé a cargar la página en un minuto."), 503)
         self.responder(cartel("Hay que ingresar", "Primero ingresá a las cámaras con un usuario administrador y después volvé acá.",
