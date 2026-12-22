@@ -3,6 +3,7 @@
 config/*
 !config/config.ejemplo.yml
 grabaciones/
+avisos-datos/
 debian-automatico/*
 !debian-automatico/LEEME.md
 !debian-automatico/armar.sh

@@ -21,3 +21,16 @@ services:
     env_file: .env
     environment:
       TZ: America/Argentina/Buenos_Aires
+  avisos:
+    container_name: avisos
+    image: python:3.13-slim
+    restart: unless-stopped
+    depends_on: [frigate]
+    command: python /app/avisos.py
+    volumes:
+      - ./avisos:/app:ro
+      - ./avisos-datos:/datos
+    ports:
+      - "127.0.0.1:8972:8972"
+    environment:
+      TZ: America/Argentina/Buenos_Aires

@@ -12,11 +12,12 @@ pedir FRIGATE_CAM1_HOST "Dirección IP de la cámara" ""
 pedir FRIGATE_RTSP_PASSWORD "Clave de la cámara (en EZVIZ, el código de la etiqueta)" "-s"
 echo
 
-mkdir -p grabaciones
+mkdir -p grabaciones avisos-datos
 [ -f config/config.yml ] || cp config/config.ejemplo.yml config/config.yml
 sudo docker compose up -d
+sudo docker compose restart avisos  # toma los cambios de avisos.py al actualizar
 for _ in $(seq 60); do [ "$(sudo docker inspect -f '{{.State.Health.Status}}' frigate)" = healthy ] && break; sleep 3; done
 [ "$(sudo docker inspect -f '{{.State.Health.Status}}' frigate)" = healthy ] || { echo "Frigate no arrancó. Ver: sudo docker logs frigate" >&2; exit 1; }
 
-if command -v tailscale >/dev/null; then sudo timeout 30 tailscale serve --bg 8971; else echo "Sin Tailscale: la página solo se ve en este equipo, en http://127.0.0.1:8971"; fi
+if command -v tailscale >/dev/null; then sudo timeout 30 tailscale serve --bg 8971; sudo timeout 30 tailscale serve --bg --https=8443 8972; else echo "Sin Tailscale: la página solo se ve en este equipo, en http://127.0.0.1:8971"; fi
 echo "Listo. La primera vez, la clave del usuario admin está en: sudo docker logs frigate | grep Password"

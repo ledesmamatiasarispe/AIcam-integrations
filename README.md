@@ -31,6 +31,13 @@ Para actualizar: `git pull` y otra vez `./instalar.sh`.
 
 Todo el video 3 días, lo que tuvo movimiento 7 días, y las personas y autos detectados 30 días.
 
+## Avisos fuera de horario
+
+`avisos/` manda un aviso al teléfono cuando hay una persona fuera del horario permitido.
+Los horarios y demás valores se cambian en una página, en la misma dirección de Tailscale pero terminada en `:8443`.
+Los avisos llegan por la aplicación [ntfy](https://ntfy.sh): hay que instalarla y suscribirse al canal que muestra esa página. Por ntfy.sh pasa solo el texto, sin imágenes.
+Prueba: `python3 avisos/avisos.py probar`.
+
 ## Agregar otra cámara
 
 En `config/config.yml`, copiar los bloques `camara1` y `camara1_sub` con otro nombre, y sumar su dirección y su clave al `.env` con nombres que empiecen con `FRIGATE_`.
