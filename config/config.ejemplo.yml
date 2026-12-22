@@ -1,0 +1,61 @@
+mqtt:
+  enabled: false
+tls:
+  enabled: false
+detectors:
+  ov:
+    type: openvino
+    device: CPU
+model:
+  width: 300
+  height: 300
+  input_tensor: nhwc
+  input_pixel_format: bgr
+  path: /openvino-model/ssdlite_mobilenet_v2.xml
+  labelmap_path: /openvino-model/coco_91cl_bkgr.txt
+ffmpeg:
+  hwaccel_args: preset-vaapi
+go2rtc:
+  streams:
+    camara1:
+      - rtsp://admin:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_CAM1_HOST}:554/ch1/main
+    camara1_sub:
+      - rtsp://admin:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_CAM1_HOST}:554/ch1/sub
+record:
+  enabled: true
+  continuous:
+    days: 3
+  motion:
+    days: 7
+  alerts:
+    retain:
+      days: 30
+  detections:
+    retain:
+      days: 30
+snapshots:
+  enabled: true
+  retain:
+    default: 30
+objects:
+  track:
+    - person
+    - car
+cameras:
+  camara1:
+    ffmpeg:
+      output_args:
+        record: preset-record-generic-audio-aac
+      inputs:
+        - path: rtsp://127.0.0.1:8554/camara1
+          input_args: preset-rtsp-restream
+          roles: [record]
+        - path: rtsp://127.0.0.1:8554/camara1_sub
+          input_args: preset-rtsp-restream
+          roles: [detect]
+    detect:
+      enabled: true
+      width: 512
+      height: 288
+      fps: 5
+version: 0.18-0

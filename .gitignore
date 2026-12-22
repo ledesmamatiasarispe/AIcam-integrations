@@ -1,0 +1,13 @@
+# claves, datos de cada equipo y grabaciones: nunca van al repositorio
+.env
+config/*
+!config/config.ejemplo.yml
+grabaciones/
+debian-automatico/*
+!debian-automatico/LEEME.md
+!debian-automatico/armar.sh
+!debian-automatico/vm.sh
+!debian-automatico/final.sh
+!debian-automatico/grub.cfg
+!debian-automatico/preseed.cfg
+!debian-automatico/Containerfile

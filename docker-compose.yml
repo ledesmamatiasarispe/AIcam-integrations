@@ -1,0 +1,23 @@
+services:
+  frigate:
+    container_name: frigate
+    image: ghcr.io/blakeblackshear/frigate:0.18.4
+    restart: unless-stopped
+    stop_grace_period: 30s
+    shm_size: "512mb"
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./config:/config
+      - ./grabaciones:/media/frigate
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: 1000000000
+    ports:
+      # solo local: hacia afuera sale por "tailscale serve"
+      - "127.0.0.1:8971:8971"
+    env_file: .env
+    environment:
+      TZ: America/Argentina/Buenos_Aires

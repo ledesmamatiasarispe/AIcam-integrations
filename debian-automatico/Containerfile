@@ -1,0 +1,2 @@
+FROM docker.io/library/debian:trixie
+RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf grub-efi-amd64-bin grub-common mtools dosfstools ntfs-3g fdisk cpio curl ca-certificates openssh-client socat netpbm

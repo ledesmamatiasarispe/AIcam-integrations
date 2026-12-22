@@ -1,0 +1,37 @@
+# AIcam-integrations
+
+Sistema para monitorear cámaras con inteligencia artificial, en una PC propia.
+Usa [Frigate](https://frigate.video): graba, reconoce personas y autos, y no manda el video a ninguna nube.
+
+## Qué necesita
+
+- Una PC con Debian 13 y placa de video AMD o Intel (la integrada sirve).
+- Una cámara que ofrezca video por RTSP. Probado con una EZVIZ C6N.
+- Opcional: [Tailscale](https://tailscale.com) para verla desde afuera sin abrir puertos.
+
+## Instalar
+
+    git clone https://github.com/ledesmamatiasarispe/AIcam-integrations.git
+    cd AIcam-integrations
+    ./instalar.sh
+
+Pide la dirección y la clave de la cámara y deja todo andando.
+Para actualizar: `git pull` y otra vez `./instalar.sh`.
+
+## Qué hay en cada lugar
+
+- `instalar.sh`: instala y actualiza.
+- `docker-compose.yml`: cómo corre Frigate.
+- `config/config.ejemplo.yml`: configuración inicial. Cada equipo usa su copia, `config/config.yml`, que no se sube.
+- `.env`: direcciones y claves de ese equipo. No se sube.
+- `grabaciones/`: los videos. No se suben.
+- `debian-automatico/`: instala Debian solo, al lado de Windows y sin pendrive.
+
+## Cuánto guarda
+
+Todo el video 3 días, lo que tuvo movimiento 7 días, y las personas y autos detectados 30 días.
+
+## Agregar otra cámara
+
+En `config/config.yml`, copiar los bloques `camara1` y `camara1_sub` con otro nombre, y sumar su dirección y su clave al `.env` con nombres que empiecen con `FRIGATE_`.
+Las direcciones de `ch1/main` y `ch1/sub` son de EZVIZ y Hikvision; en otras marcas cambian.
