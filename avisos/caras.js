@@ -2,7 +2,8 @@
 const $ = (id) => document.getElementById(id);
 const decir = (texto, mal = false) => { $("mensaje").textContent = texto; $("mensaje").classList.toggle("mal", mal) };
 const api = async (ruta, opciones = {}) => {
-  const r = await fetch(`/api/faces${ruta}`, { ...opciones, headers: { "X-CSRF-TOKEN": 1, ...opciones.headers } });
+  // Frigate repite sus respuestas durante 5 segundos: sin X-Cache-Bypass la lista sale vieja después de cargar o borrar
+  const r = await fetch(`/api/faces${ruta}`, { ...opciones, headers: { "X-CSRF-TOKEN": 1, "X-Cache-Bypass": 1, ...opciones.headers } });
   const datos = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(datos.message || `error ${r.status}`);
   return datos;

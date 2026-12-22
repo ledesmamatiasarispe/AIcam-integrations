@@ -30,7 +30,7 @@ MENU = """addEventListener("DOMContentLoaded", () => {
   const n = document.createElement("nav");
   n.setAttribute("aria-label", "Avisos y detección");
   n.style = "position:fixed;right:.75rem;bottom:5rem;z-index:50;display:grid;gap:.5rem;justify-items:end";
-  for (const [ruta, texto] of [["/avisos/ia", "Lo que ve la IA"], ["/avisos/", "Avisos y horarios"]]) {
+  for (const [ruta, texto] of [["/avisos/ia", "Lo que ve la IA"], ["/avisos/caras", "Caras"], ["/avisos/", "Avisos y horarios"]]) {
     const a = document.createElement("a");
     a.href = ruta; a.textContent = texto;
     a.style = "padding:.5rem 1rem;border-radius:.5rem;background:hsl(var(--selected));color:hsl(var(--selected-foreground));font:600 .95rem Inter,system-ui";
