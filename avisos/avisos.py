@@ -372,7 +372,7 @@ def pagina(c, mensaje="", mal=False):
 <div class="fila"><label for="sensibilidad">Sensibilidad al movimiento</label><select id="sensibilidad" name="sensibilidad">{"".join(
     f'<option value="{v}"{" selected" if v == g["sensibilidad"] else ""}>{t}</option>' for v, t in opciones.items())}</select></div>
 <div class="fila">{llave("caras", "caras", "Reconocer caras", g["caras"])}</div>
-<div class="fila">{llave("sonidos", "sonidos", "Reconocer gritos, vidrios rotos, alarmas, explosiones y ladridos", g["sonidos"])}</div>
+<div class="fila">{llave("sonidos", "sonidos", "Reconocer gritos, vidrios rotos, alarmas, explosiones, ladridos y gente hablando", g["sonidos"])}</div>
 <div class="fila">{llave("otros", "otros", "Registrar también colectivos, camiones, pájaros, mochilas, carteras y valijas", g["otros"])}</div>
 <p class="ayuda">Quedan en el Historial solo si aparecen o se mueven, y no mandan avisos. Puede haber más errores que con las personas.</p>
 <button name="accion" value="grabacion">Guardar grabación y detección</button></form>"""
@@ -385,7 +385,7 @@ def pagina(c, mensaje="", mal=False):
 <div class="fila"><label for="ronda">Cámaras que giran</label><select id="ronda" name="ronda">{"".join(f'<option value="{v}"{" selected" if c.get("ronda", True) == guarda else ""}>{t}</option>' for v, guarda, t in RONDAS)}</select></div>{numeros}
 <h3>Cámaras que dejan de grabar</h3><p class="ayuda">Avisa a los 5 minutos, a cualquier hora, y de nuevo cuando vuelve. Si apagaste los avisos o elegiste «Estoy en casa», espera.</p>
 <div class="fila">{llave("caidas", "caidas", "Avisar si una cámara deja de grabar", c.get("caidas", True))}</div>
-<h3>Sonidos</h3><p class="ayuda">Todos quedan en el Historial. Elegí cuáles además avisan al teléfono, siempre fuera de horario. Depende del micrófono de cada cámara.</p>
+<h3>Sonidos</h3><p class="ayuda">Los disparos, los vidrios, los gritos y la gente hablando son alertas del Historial. Las alarmas y los ladridos quedan como un punto en la línea de tiempo. De las voces solo reconoce que hay, no lo que dicen. Elegí cuáles además avisan al teléfono, siempre fuera de horario. Depende del micrófono de cada cámara.</p>
 {"".join(f'<div class="fila">{llave(f"avisa-{k}", f"avisa-{k}", v[0], k in c.get("sonidos", []))}</div>' for k, v in oido.SONIDOS.items())}</section>
 <section class="tarjeta" id="horarios"><h2>Horarios</h2><p class="ayuda">Fuera de estas horas llega un aviso. Si un día queda apagado, avisa todo el día. Si la hora de cierre es menor que la de apertura, termina al día siguiente.</p>
 {dias}<button name="accion" value="guardar">Guardar avisos y horarios</button></section></form>

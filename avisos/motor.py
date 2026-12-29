@@ -792,12 +792,14 @@ def oir(nombre, c, historial, vista):
 
     while True:
         try:
-            if ajustes_vivos["sonidos"]:
+            # solo mientras haya imagen: una conexión puede quedar cruzada, con el video en el canal del sonido, y escucharla la mantendría viva
+            sigue = lambda: ajustes_vivos["sonidos"] and time.time() - vista.hora < 15
+            if sigue():
                 modelo = modelo or oido.Modelo()
-                oido.escuchar(modelo, f"rtsp://127.0.0.1:8554/{nombre}", c["entrada"].split(), anotar, lambda: ajustes_vivos["sonidos"])
+                oido.escuchar(modelo, f"rtsp://127.0.0.1:8554/{nombre}", c["entrada"].split(), anotar, sigue)
         except Exception as x:
             print(time.strftime("%H:%M:%S"), nombre, "oído:", type(x).__name__, x, flush=True)
-        anotar([], time.time() + oido.HUECO + 1)  # cierra lo que quedó abierto
+        anotar([], time.time() + max(oido.PAUSA.values()) + 1)  # cierra lo que quedó abierto
         time.sleep(15)
 
 
@@ -1087,7 +1089,7 @@ def responder(metodo, partes, q, cuerpo):
         case "GET", ["filtros"]:
             una = lambda orden: [f[0] for f in historial.hacer(orden)]
             return {"tipos": una("SELECT DISTINCT que FROM eventos"), "nombres": una("SELECT DISTINCT nombre FROM eventos WHERE nombre != '' ORDER BY 1"), "zonas": una("SELECT DISTINCT value FROM eventos, json_each(eventos.zonas) ORDER BY 1"),
-                    "sinver": una("SELECT count(*) FROM eventos WHERE revisado = 0 AND descartada = 0")[0]}
+                    "sinver": historial.hacer(f"SELECT count(*) FROM eventos WHERE revisado = 0 AND descartada = 0 AND que IN ({','.join('?' * len(oido.ALERTAS))})", *oido.ALERTAS)[0][0]}
         case "GET", ["guardados"]:
             return [dict(g) for g in historial.hacer("SELECT * FROM guardados ORDER BY desde DESC")]
         case "POST", ["guardados"]:

@@ -171,7 +171,7 @@ video-vivo { display: block }
 .tira.mueve svg { height: 3rem }
 .mueve rect { fill: hsl(var(--neutral)) }
 .alertas rect { fill: hsl(var(--foreground)) }
-.suena rect { fill: hsl(var(--selected)) }
+.puntos path { stroke: hsl(var(--selected)); stroke-width: 8px; stroke-linecap: round; vector-effect: non-scaling-stroke }
 .tira .hay { fill: hsl(var(--secondary)) }
 .eje { position: relative; height: 1.5rem; margin-left: 7rem; font-size: .875rem; color: hsl(var(--primary-variant)) }
 .eje span { position: absolute; transform: translateX(-50%) }

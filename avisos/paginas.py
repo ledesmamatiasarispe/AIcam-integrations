@@ -109,12 +109,12 @@ def ingreso(a="", falla=""):
 def camaras_en_vivo(q, modo="horario", hasta=None):
     """modo: el que está puesto, o vacío si los avisos están apagados. hasta: cuándo se vence."""
     todas = motor("estado")["camaras"]
-    ultimo = motor("events?" + urlencode({"limit": 1, "descartadas": 0}))
+    ultimo = motor("events?" + urlencode({"limit": 1, "descartadas": 0, "labels": ",".join(oido.ALERTAS)}))
     if ultimo:
         e = ultimo[0]
         ultimo = f'<a href="/historial/ver?{urlencode({"id": e["id"]})}">Lo último: {html.escape(contar(e, titulos()))} {dia_en_palabras(datetime.fromtimestamp(e["start_time"])).split(",")[0]}</a>'
     faltan = motor("filtros")["sinver"]
-    faltan = f'<p class="ultimo"><a href="/historial?sinver=1">{faltan} {"detección" if faltan == 1 else "detecciones"} sin ver</a></p>' if faltan else ""
+    faltan = f'<p class="ultimo"><a href="/historial?sinver=1">{faltan} {"alerta" if faltan == 1 else "alertas"} sin ver</a></p>' if faltan else ""
     botones = "".join(f'<button class="segundo" name="modo" value="{k}" aria-pressed="{str(k == modo).lower()}">{t}</button>' for k, (t, _) in MODOS.items())
     dice = f"Estás en casa: no avisa. Vuelve solo a los horarios a las {datetime.fromtimestamp(hasta):%H:%M}." if modo == "casa" and hasta else MODOS[modo][1] if modo else ""
     modos = f"""<section class="tarjeta"><h2>Avisos</h2><p role="status" class="{"mensaje" if "hecho" in q else ""}">{dice if modo else 'Los avisos están apagados.' + ' Se prenden en <a href="/avisos/">Avisos y horarios</a>.' * manda()}</p>{f'<form method="post" class="botones">{botones}</form>' if modo and manda() else ""}</section>"""
@@ -122,7 +122,7 @@ def camaras_en_vivo(q, modo="horario", hasta=None):
     lugares = f'<section class="tarjeta"><h2>Lugares</h2><ul class="lista">{lugares}</ul></section>' if lugares else ""
     lista = "".join(f"""<li data-camara="{n}"{"" if c["bien"] else ' class="caida"'}><a href="/camara?{urlencode({"c": n})}"><img class="video" alt="" width="640" height="360"><h2>{html.escape(c["titulo"])}</h2></a>
 <p class="ve">Cargando…</p><p class="ayuda ronda"></p></li>""" for n, c in todas.items())
-    return marco("Cámaras", f'<p class="ayuda" id="salud"></p>{modos}<p class="ultimo">{ultimo or "Todavía no hay detecciones."}</p>{faltan}{lugares}<ul class="camaras">{lista}</ul><script type="module" src="/avisos/camaras.js"></script>', "/",
+    return marco("Cámaras", f'<p class="ayuda" id="salud"></p>{modos}<p class="ultimo">{ultimo or "Todavía no hay alertas."}</p>{faltan}{lugares}<ul class="camaras">{lista}</ul><script type="module" src="/avisos/camaras.js"></script>', "/",
                  h1='<span role="status" id="casa">Cámaras</span>')
 
 
@@ -150,20 +150,21 @@ def una_camara(q):
 
 
 def linea_de_tiempo(camara, titulo, dia, nivel="h3"):
-    """Movimiento, alertas y sonidos de un día en una cámara: el resumen en palabras, el gráfico y la lista por hora."""
+    """Movimiento y alertas de un día en una cámara, con un punto por cada cosa que no es alerta: el resumen en palabras, el gráfico y la lista por hora."""
     inicio, fin = dia.timestamp(), (dia + timedelta(days=1)).timestamp()
     d = motor(f"linea/{camara}?" + urlencode({"desde": inicio, "hasta": fin}))
     if not any(d["grabado"]) and not d["eventos"]:
         return f'<{nivel}>{html.escape(titulo)}</{nivel}><p class="ayuda">Ese día no hay nada grabado ni detectado.</p>'
     n = len(d["grabado"])  # 96 cuartos de hora; el día que cambia la hora, más o menos
     cual = lambda t: min(int((t - inicio) // 900), n - 1)
-    son = lambda e: e["que"] in oido.SONIDOS
-    alertas, sonidos = [e for e in d["eventos"] if not son(e)], [e for e in d["eventos"] if son(e)]
+    alertas, otros = ([e for e in d["eventos"] if (e["que"] in oido.ALERTAS) == si] for si in (True, False))
+    cuales = lambda es: ", ".join(dict.fromkeys(QUE.get(e["que"], e["que"]).lower() for e in es))
     varios = lambda v, uno, mas: f"{v} {uno if v == 1 else mas}"
     # con texto propio en cada renglón: el color no es lo único que los distingue
     fondo = "".join(f'<rect class="hay" x="{k * 10}" y="0" width="10" height="40"/>' for k, v in enumerate(d["grabado"]) if v)
     barras = "".join(f'<rect x="{k * 10 + 1}" y="{40 - alto:.1f}" width="8" height="{alto:.1f}"/>' for k, v in enumerate(d["movido"]) if v and (alto := max(40 * min(v / 900, 1), 3)))
     marcas = lambda es: "".join(f'<rect x="{x:.1f}" y="4" width="{max((min(e["hasta"], fin) - e["desde"]) / 90, 4):.1f}" height="32"/>' for e in es if (x := (e["desde"] - inicio) / 90) is not None)
+    puntos = "".join(f'<path d="M{(e["desde"] - inicio) / 90:.1f} 20h.01"/>' for e in otros)  # una raya de nada con punta redonda: no se deforma al estirar el dibujo
     tira = lambda clase, texto, dibujo: f'<div class="tira {clase}"><span>{texto}</span><svg viewBox="0 0 {n * 10} 40" preserveAspectRatio="none">{fondo}{dibujo}</svg></div>'
     ratos, horas = [], []
     for k in range(n):
@@ -172,17 +173,17 @@ def linea_de_tiempo(camara, titulo, dia, nivel="h3"):
     for h in range(24):
         a = dia.replace(hour=h)
         ks = [k for k in range(n) if datetime.fromtimestamp(inicio + k * 900).hour == h]
-        minutos, al, so = round(sum(d["movido"][k] for k in ks) / 60), [e for e in alertas if cual(e["desde"]) in ks], [e for e in sonidos if cual(e["desde"]) in ks]
-        partes = [x for x in (minutos and f"{varios(minutos, 'minuto', 'minutos')} de movimiento", al and varios(len(al), "alerta", "alertas"), so and varios(len(so), "sonido", "sonidos")) if x]
+        minutos, al, ot = round(sum(d["movido"][k] for k in ks) / 60), [e for e in alertas if cual(e["desde"]) in ks], [e for e in otros if cual(e["desde"]) in ks]
+        partes = [x for x in (minutos and f"{varios(minutos, 'minuto', 'minutos')} de movimiento", al and varios(len(al), "alerta", "alertas"), ot and f"{varios(len(ot), 'punto', 'puntos')} sin alerta: {cuales(ot)}") if x]
         if partes:
-            ir = ("/historial?" + urlencode({"camara": camara, "dia": f"{dia:%Y-%m-%d}", "de": f"{h:02d}:00", "a": f"{h + 1:02d}:00" if h < 23 else ""})) if al or so else "/grabaciones?" + urlencode({"camara": camara, "dia": f"{dia:%Y-%m-%d}", "hora": f"{h:02d}:00"})
+            ir = ("/historial?" + urlencode({"camara": camara, "dia": f"{dia:%Y-%m-%d}", "de": f"{h:02d}:00", "a": f"{h + 1:02d}:00" if h < 23 else "", **({"que": "todo"} if ot else {})})) if al or ot else "/grabaciones?" + urlencode({"camara": camara, "dia": f"{dia:%Y-%m-%d}", "hora": f"{h:02d}:00"})
             horas.append((minutos, h, f'<li><a href="{html.escape(ir)}">A las {h}: {", ".join(partes)}</a></li>'))
     total = sum(d["movido"])
     mas = max(horas, default=(0, 0))
-    resumen = f"""{f"Hubo movimiento durante {dura(total)}" if total else "No hubo movimiento"}, {varios(len(alertas), "alerta", "alertas") if alertas else "ninguna alerta"} y {varios(len(sonidos), "sonido", "sonidos") if sonidos else "ningún sonido"}.{f" La hora con más movimiento fue la de las {mas[1]}." if mas[0] else ""}"""
+    resumen = f"""{f"Hubo movimiento durante {dura(total)}" if total else "No hubo movimiento"}, {varios(len(alertas), "alerta", "alertas") if alertas else "ninguna alerta"}{f" y {varios(len(otros), 'punto', 'puntos')} sin alerta ({cuales(otros)})" if otros else ""}.{f" La hora con más movimiento fue la de las {mas[1]}." if mas[0] else ""}"""
     eje = "".join(f'<span style="left:{h / .24:.2f}%">{h}</span>' for h in (0, 6, 12, 18, 24))
     return f"""<{nivel}>{html.escape(titulo)}</{nivel}><p>{resumen}</p>
-<div class="linea" aria-hidden="true" data-camara="{camara}" data-dia="{dia:%Y-%m-%d}" data-ratos="{html.escape(json.dumps(ratos, ensure_ascii=False))}">{tira("mueve", "Movimiento", barras)}{tira("alertas", "Alertas", marcas(alertas))}{tira("suena", "Sonidos", marcas(sonidos))}<div class="eje">{eje}</div><p class="ayuda dice">Tocá un momento para ver qué hubo. Sin fondo: no hay grabación.</p></div>
+<div class="linea" aria-hidden="true" data-camara="{camara}" data-dia="{dia:%Y-%m-%d}" data-ratos="{html.escape(json.dumps(ratos, ensure_ascii=False))}">{tira("mueve", "Movimiento", barras)}{tira("alertas", "Alertas", marcas(alertas))}{tira("puntos", "Sin alerta", puntos)}<div class="eje">{eje}</div><p class="ayuda dice">Tocá un momento para ver qué hubo. Sin fondo: no hay grabación.</p></div>
 {f'<details class="filtro"><summary>Hora por hora<span class="oculto">, {html.escape(titulo)}</span></summary><ul class="lista">{"".join(x for *_, x in horas)}</ul></details>' if horas else ""}"""
 
 
@@ -214,6 +215,8 @@ def historial(q):
         pedido["cameras"] = camara
     if que in QUE:
         pedido["labels"] = que
+    elif que != "todo" and not quien:  # un nombre puede ser de una cosa, y ya es un pedido puntual
+        pedido["labels"] = ",".join(oido.ALERTAS)
     if quien in hay["nombres"]:
         pedido["sub_labels"] = quien
     if zona in hay["zonas"]:
@@ -233,12 +236,12 @@ def historial(q):
         grupos.setdefault(dia_en_palabras(datetime.fromtimestamp(e["start_time"])), []).append(e)
     vuelta = {"v": v} if (v := filtros(q)) else {}
     renglon = lambda e: (f'<li{" class=descartada" if e["descartada"] else ""}><a href="/historial/ver?{html.escape(urlencode({"id": e["id"], **vuelta}))}"><img src="/api/events/{e["id"]}/thumbnail.jpg" alt="" loading="lazy" width="72" height="72">'
-                         f'<span>{"" if e["revisado"] else "<strong>Sin ver.</strong> "}{html.escape(contar(e, camaras))} {html.escape(razon(e))}</span></a></li>')
+                         f'<span>{"" if e["revisado"] or e["label"] not in oido.ALERTAS else "<strong>Sin ver.</strong> "}{html.escape(contar(e, camaras))} {html.escape(razon(e))}</span></a></li>')
     cuerpo = "".join(f'<section class="tarjeta"><h2>{d}</h2><ul class="hechos">{"".join(map(renglon, es))}</ul></section>' for d, es in grupos.items())
     mas = ""
     if len(lista) > POR_PAGINA:
         mas = f'<p><a class="boton segundo" href="/historial?{html.escape(urlencode({**q, "antes": lista[POR_PAGINA - 1]["start_time"]}))}">Ver más viejas</a></p>'
-    filtrado = [x for x in (camaras.get(camara), QUE.get(que), quien in hay["nombres"] and quien.replace("_", " "), zona in hay["zonas"] and zona, dia and dia_en_palabras(dia), de and f"desde las {de}", a and f"hasta las {a}", "sinver" in q and "sin ver", "descartadas" in q and "con lo descartado") if x]
+    filtrado = [x for x in (camaras.get(camara), QUE.get(que) or que == "todo" and "también lo que no es alerta", quien in hay["nombres"] and quien.replace("_", " "), zona in hay["zonas"] and zona, dia and dia_en_palabras(dia), de and f"desde las {de}", a and f"hasta las {a}", "sinver" in q and "sin ver", "descartadas" in q and "con lo descartado") if x]
     elegir = lambda id, texto, todos, valores, elegido: f'<div class="fila"><label for="{id}">{texto}</label><select id="{id}" name="{id}">{opciones([("", todos), *((v, v.replace("_", " ")) for v in valores)], elegido)}</select></div>' if valores else ""
     # solo sin otros filtros: marca todo, no lo que se está mostrando
     marcar = f'<form method="post"><input type="hidden" name="hasta" value="{lista[0]["start_time"]}"><button class="segundo" name="accion" value="vistos">Marcar todo como visto</button></form>' if manda() and hay["sinver"] and lista and "antes" not in q and all(x == "sin ver" for x in filtrado) else ""
@@ -248,7 +251,7 @@ def historial(q):
     accesos = "".join(f'<a class="boton segundo" href="/historial?{ir}"{" aria-current=true" if filtros(q) == ir else ""}>{t}</a>' for ir, t in (("sinver=1", f'Sin ver: {hay["sinver"]}'), (f"dia={hoy:%Y-%m-%d}", "Hoy"), (f"dia={hoy - timedelta(days=1):%Y-%m-%d}", "Ayer")) if ir != "sinver=1" or hay["sinver"])
     return marco("Historial", f"""<p role="status" class="mensaje">{"Listo, quedó todo como visto." if q.get("hecho") == "vistos" else ""}</p><p class="botones">{accesos}</p>{buscador()}<details class="filtro"><summary>Filtrar{html.escape(": " + ", ".join(filtrado)) if filtrado else ""}</summary><form>
 <div class="fila"><label for="camara">Cámara</label><select id="camara" name="camara">{opciones([("", "Todas"), *camaras.items()], camara)}</select></div>
-<div class="fila"><label for="que">Qué se vio</label><select id="que" name="que">{opciones([("", "Todo"), *((k, v) for k, v in QUE.items() if k not in OTROS or k == que or k in hay.get("tipos", []))], que)}</select></div>
+<div class="fila"><label for="que">Qué se vio</label><select id="que" name="que">{opciones([("", "Alertas: personas, ruidos fuertes y voces"), ("todo", "Todo, también lo que no es alerta"), *((k, v) for k, v in QUE.items() if k not in OTROS or k == que or k in hay.get("tipos", []))], que)}</select></div>
 {elegir("quien", "Nombre reconocido", "Cualquiera", hay["nombres"], quien)}{elegir("zona", "Zona", "Todas", hay["zonas"], zona)}
 <div class="fila"><label for="dia">Día (vacío: todos)</label><input type="date" id="dia" name="dia" value="{dia.strftime("%Y-%m-%d") if dia else ""}"></div>
 <div class="fila"><label for="de">Desde qué hora del día</label><input type="time" id="de" name="de" value="{de}"></div>
@@ -256,7 +259,7 @@ def historial(q):
 <div class="fila">{llave("sinver", "sinver", "Solo lo que falta ver", "sinver" in q)}</div>
 <div class="fila">{llave("descartadas", "descartadas", "Mostrar también lo que la IA descartó", "descartadas" in q)}</div>
 <p class="botones"><button>Aplicar</button>{'<a class="boton segundo" href="/historial">Quitar filtros</a>' if filtrado else ""}</p></form></details>
-{cuerpo or f'<p class="vacio">{"No hay nada con esos filtros." if filtrado else "Todavía no hay detecciones. Acá van a aparecer las personas, los animales, los vehículos y los sonidos fuertes."}</p>'}{mas}{marcar}{lineas}
+{cuerpo or f'<p class="vacio">{"No hay nada con esos filtros." if filtrado else "Todavía no hay alertas. Acá van a aparecer las personas, los ruidos fuertes y la gente hablando. Lo demás queda como un punto en la línea de tiempo."}</p>'}{mas}{marcar}{lineas}
 <nav class="tarjeta" aria-labelledby="mas"><h2 id="mas">Más del historial</h2><ul class="lista"><li><a href="/guardados">Lo guardado para siempre</a></li><li><a href="/casos">Casos: los videos y las fotos de un mismo hecho, juntos</a></li><li><a href="/estadisticas">Estadísticas</a></li>{'<li><a href="/repaso">Repaso: contestar si acertó, para que aprenda</a></li>' if manda() else ""}</ul></nav>""", "/historial")
 
 
@@ -283,7 +286,7 @@ def estadisticas(q):
     dias = next((n for n in PERIODOS if str(n) == q.get("dias")), 7)
     d = motor("estadisticas?" + urlencode({"camara": camara, "dias": dias}))
     corto = lambda x: f"{DIAS[x.weekday()]} {x:%d/%m}"
-    ir = lambda **f: "/historial?" + urlencode({k: v for k, v in {"camara": camara, "dia": f"{ahora:%Y-%m-%d}" if dias == 1 else "", **f}.items() if v})
+    ir = lambda **f: "/historial?" + urlencode({k: v for k, v in {"camara": camara, "dia": f"{ahora:%Y-%m-%d}" if dias == 1 else "", **f, "que": f.get("que", "todo")}.items() if v})
     total, inicio = sum(d["que"].values()), d["inicio"] and datetime.fromtimestamp(d["inicio"])
     cuando, anterior = ("hoy", "ayer hasta esta misma hora") if dias == 1 else (f"en los últimos {dias} días", f"los {dias} días anteriores, hasta esta misma hora")
     varias = lambda v: f"{v} {'detección' if v == 1 else 'detecciones'}"
@@ -453,7 +456,7 @@ def ver(q):
     if not e["revisado"] and manda():  # el «visto» es de todos
         motor("vistos", "POST", json.dumps({"id": e["id"]}).encode())
     v = filtros(dict(parse_qsl(q.get("v", ""))))  # la lista de donde vino; se arma de nuevo: no se usa lo que llegó
-    siguiente = next((x for x in motor("events?" + urlencode({"limit": 2, "sinver": 1, "descartadas": 0, "before": e["start_time"]})) if x["id"] != e["id"]), None) if manda() else None
+    siguiente = next((x for x in motor("events?" + urlencode({"limit": 2, "sinver": 1, "descartadas": 0, "labels": ",".join(oido.ALERTAS), "before": e["start_time"]})) if x["id"] != e["id"]), None) if manda() else None
     siguiente = f'<a class="boton segundo" href="/historial/ver?{html.escape(urlencode({"id": siguiente["id"], **({"v": v} if v else {})}))}">Siguiente sin ver</a>' if siguiente else ""
     rato = urlencode(tramo(e))
     c = motor(f"conserva/{e['camera']}?" + urlencode({k: v for k, v in tramo(e).items() if k != "camara"}))
@@ -868,12 +871,16 @@ def probar():
     pedidos[:] = [p for p in pedidos if not p.startswith("linea")]
     assert "cameras=c1" in pedidos[-1] and "descartadas=0" in pedidos[-1] and h.count("/historial/ver") == 30 and "Ver más viejas" in h and h.count("Se guardó porque") == 30 and "<b>nota" not in h
     h = linea_de_tiempo("c1", '"><x>', datetime(2026, 12, 29))
-    assert "Hubo movimiento durante 10 minutos y 30 segundos, 2 alertas y 1 sonido. La hora con más movimiento fue la de las 19." in h and "<x>" not in h
-    assert "A las 19: 10 minutos de movimiento, 1 alerta, 1 sonido" in h and "de=19%3A00&amp;a=20%3A00" in h and h.count('class="hay"') == 240 and 'x="770.0"' in h
+    assert "Hubo movimiento durante 10 minutos y 30 segundos, 1 alerta y 2 puntos sin alerta (ladridos, auto). La hora con más movimiento fue la de las 19." in h and "<x>" not in h
+    assert "A las 19: 10 minutos de movimiento, 1 alerta, 1 punto sin alerta: ladridos" in h and "de=19%3A00&amp;a=20%3A00" in h and h.count('class="hay"') == 240 and h.count("h.01") == 2 and "&amp;que=todo" in h and 'x="770.0"' in h
     h = historial({"quien": "Ana_Paz", "zona": "Portón", "de": "22:00", "a": "06:00", "sinver": "on"})
     pedidos[:] = [p for p in pedidos if not p.startswith("linea")]
     assert all(x in pedidos[-1] for x in ("sub_labels=Ana_Paz", "zona=Port", "de=22%3A00", "a=06%3A00", "sinver=1")) and "Ana Paz, Portón" in h and "Marcar todo" not in h
-    assert "Marcar todo" in historial({}) and "Marcar todo" in historial({"sinver": "on"}) and "Sin ver." in h and "2 detecciones sin ver" in camaras_en_vivo({})
+    for q, va in (({}, "&labels=person%2Cdisparo%2Cvidrio%2Cgrito%2Cvoces"), ({"que": "todo"}, ""), ({"que": "car"}, "&labels=car"), ({"quien": "Ana_Paz"}, "&sub_labels")):
+        historial(q)
+        fue = next(p for p in reversed(pedidos) if p.startswith("events"))
+        assert va in fue and ("labels" in fue) == bool(va), (q, fue)
+    assert "Marcar todo" in historial({}) and "Marcar todo" in historial({"sinver": "on"}) and "Sin ver." in h and "2 alertas sin ver" in camaras_en_vivo({})
     assert ">Camión<" in h and "Mochila" not in h and '"backpack" selected' in historial({"que": "backpack"})  # los tipos menos comunes, solo si hubo alguno
     e.update(label="truck", caja=[.4, .1, .7, 1])
     assert "tomó como camión" in ver({"id": "1-a"}) and contar(e, {}).startswith("Camión, ")

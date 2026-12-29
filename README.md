@@ -65,7 +65,7 @@ En Historial se busca escribiendo, por ejemplo «auto rojo». En Ajustes, "Avisa
 En Grabaciones, "Buscar movimiento" muestra cuándo se movió algo en una parte de la imagen, solo en cámaras que no giran.
 El área se dibuja sobre la imagen o se escribe con números de 0 a 100. Cada momento trae el antes y el después, y dice si el lugar quedó distinto (sirve para saber si pusieron o se llevaron algo).
 
-El Historial y la página de cada cámara tienen una línea de tiempo del día con movimientos, alertas y sonidos, también contada en palabras hora por hora.
+El Historial y la página de cada cámara tienen una línea de tiempo del día con movimientos y alertas, y un punto por cada cosa que no es alerta, también contada en palabras hora por hora.
 
 En Ajustes, "Avisos en este aparato" manda los avisos directo al navegador, sin instalar nada. En iPhone hay que agregar antes la página a la pantalla de inicio.
 
@@ -86,7 +86,7 @@ En la portada: según los horarios, "Estoy en casa" (no avisa, y a las 12 horas 
 
 ## Sonidos
 
-Reconoce gritos, vidrios rotos, alarmas, explosiones y ladridos (`avisos/oido.py`, modelo YAMNet) y los anota en el Historial. Los que además avisan al teléfono se eligen en "Avisos y horarios". Depende del micrófono de la cámara.
+Reconoce gritos, vidrios rotos, alarmas, explosiones, ladridos y gente hablando (`avisos/oido.py`, modelo YAMNet) y los anota. De las voces solo sabe que hay, no lo que dicen. Son alertas las personas, los disparos o explosiones, los vidrios, los gritos y las voces (`ALERTAS`); lo demás queda como un punto en la línea de tiempo y se ve en el Historial eligiendo "Todo". Los que además avisan al teléfono se eligen en "Avisos y horarios". Depende del micrófono de la cámara.
 
 ## Hablar por la cámara
 
