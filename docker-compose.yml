@@ -1,37 +1,91 @@
 services:
-  frigate:
-    container_name: frigate
-    image: ghcr.io/blakeblackshear/frigate:0.18.4
+  # graba, reconoce, guarda el historial y reparte el video; sin puertos hacia afuera
+  motor:
+    container_name: motor
+    image: aicam
+    build: imagen
     restart: unless-stopped
-    stop_grace_period: 30s
-    shm_size: "512mb"
+    init: true
+    depends_on: [puente]
+    command: python -u /app/motor.py
     devices:
       - /dev/dri/renderD128:/dev/dri/renderD128
     volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - ./config:/config
-      - ./grabaciones:/media/frigate
-      - ./frigate-index.html:/opt/frigate/web/index.html:ro
-      - type: tmpfs
-        target: /tmp/cache
-        tmpfs:
-          size: 1000000000
-    ports:
-      # solo local: hacia afuera sale por "tailscale serve"
-      - "127.0.0.1:8971:8971"
+      - ./avisos:/app:ro
+      - ./avisos-datos:/datos
+      - ./grabaciones/aicam:/grabaciones
+      - ./config/model_cache:/modelos:ro
     env_file: .env
     environment:
       TZ: America/Argentina/Buenos_Aires
+      LIBVA_MESSAGING_LEVEL: "0"
   avisos:
     container_name: avisos
-    image: python:3.13-slim
+    image: aicam
     restart: unless-stopped
-    depends_on: [frigate]
-    command: python /app/avisos.py
+    depends_on: [motor]
+    command: python -u /app/avisos.py
     volumes:
       - ./avisos:/app:ro
       - ./avisos-datos:/datos
     ports:
+      # solo local: hacia afuera sale por Tailscale. 8972 recibe lo que va a /avisos
+      - "127.0.0.1:8971:8971"
       - "127.0.0.1:8972:8972"
     environment:
       TZ: America/Argentina/Buenos_Aires
+  # traduce las órdenes de movimiento para la cámara 1; sin puertos hacia afuera
+  puente:
+    container_name: puente
+    image: python:3.13-slim
+    restart: unless-stopped
+    command: python /app/puente_onvif.py
+    volumes:
+      - ./avisos:/app:ro
+      - ./avisos-datos:/datos:ro
+    env_file: .env
+  # segunda mirada, en la placa de video: si se cae, el resto sigue igual
+  mirada:
+    container_name: mirada
+    image: aicam
+    restart: unless-stopped
+    init: true
+    command: /gpu/bin/python -u /app/mirada.py
+    mem_limit: 1500m
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    volumes:
+      - ./avisos:/app:ro
+      - ./avisos-datos/mirada:/datos/mirada
+  # buscar escribiendo; si se cae, el resto sigue igual
+  buscar:
+    container_name: buscar
+    image: aicam
+    restart: unless-stopped
+    init: true
+    depends_on: [motor]
+    command: python -u /app/buscar.py
+    mem_limit: 1000m
+    volumes:
+      - ./avisos:/app:ro
+      - ./avisos-datos:/datos
+    environment:
+      TZ: America/Argentina/Buenos_Aires
+      MALLOC_MMAP_THRESHOLD_: "65536"  # así la memoria de los modelos se devuelve apenas se dejan de usar
+  # mueve las cámaras y da la segunda opinión
+  ronda:
+    container_name: ronda
+    image: aicam
+    restart: unless-stopped
+    init: true
+    depends_on: [motor, puente]
+    command: python -u /app/ronda.py
+    volumes:
+      - ./avisos:/app:ro
+      - ./avisos-datos:/datos
+      - ./config/model_cache:/modelos:ro
+    env_file: .env
+    environment:
+      TZ: America/Argentina/Buenos_Aires
+      MALLOC_MMAP_THRESHOLD_: "65536"
+      OPENBLAS_NUM_THREADS: "4"  # que ubicarse no le saque procesador a la detección

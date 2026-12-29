@@ -1,0 +1,20 @@
+{
+ "JA-A12": {
+  "video": "rtsp://{usuario}:{clave}@{host}:554/live/ch00_0",
+  "entrada": "-rtsp_transport tcp -timeout 10000000 -analyzeduration 15000000 -probesize 20000000",
+  "ancho": 1280, "alto": 720, "ruta": "/onvif/Ptz", "perfil": "profile_0", "demora": 1.5,
+  "base": 0, "vel": 720, "velv": 880, "lente": [1064, -0.025, 0.431, 30]
+ },
+ "XM535_X6E-WEQ_8M": {
+  "video": "rtsp://{host}:554/user={usuario}_password={clave}_channel=1_stream=0.sdp?real_stream",
+  "dos_lentes": true, "reves": true, "puntos": true,
+  "ancho": 1152, "alto": 648, "ruta": "/onvif/ptz_service", "perfil": "000", "demora": 4,
+  "base": -0.07, "vel": 209, "velv": 595, "lente": [1000, 0.25, -0.162, 30], "giro": 4.75,
+  "habla": ["pcma", "dvrip://{usuario}:{clave}@{host}:34567?backchannel=1"]
+ },
+ "CS-C6N-R101-1G2WF": {
+  "video": "rtsp://{usuario}:{clave}@{host}:554/ch1/main",
+  "ancho": 1280, "alto": 720, "ruta": "",
+  "habla": ["pcmu", "rtsp://{usuario}:{clave}@{host}:554/ch1/main"]
+ }
+}

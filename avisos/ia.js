@@ -1,13 +1,13 @@
 // Página "Lo que ve la IA": refresca la imagen con recuadros y describe en texto lo detectado.
 const $ = (id) => document.getElementById(id);
-const NOMBRES = { person: ["persona", "personas"], car: ["auto", "autos"] };
+const NOMBRES = { person: ["persona", "personas"], car: ["auto", "autos"], dog: ["perro", "perros"], cat: ["gato", "gatos"], bicycle: ["bicicleta", "bicicletas"], motorcycle: ["moto", "motos"], bus: ["colectivo", "colectivos"], truck: ["camión", "camiones"], bird: ["pájaro", "pájaros"], backpack: ["mochila", "mochilas"], handbag: ["cartera", "carteras"], suitcase: ["valija", "valijas"] };
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const visible = () => document.visibilityState === "visible";
 
 async function imagen() {
   for (;;) {
     if (visible()) {
-      const q = new URLSearchParams({ bbox: 1, timestamp: 0, motion: $("movimiento").checked ? 1 : 0, regions: $("zonas").checked ? 1 : 0, t: Date.now() });
+      const q = new URLSearchParams({ bbox: 0, timestamp: 0, motion: $("movimiento").checked ? 1 : 0, regions: $("zonas").checked ? 1 : 0, t: Date.now() });
       const nueva = new Image();
       nueva.src = `/api/${encodeURIComponent($("camara").value)}/latest.jpg?${q}`;
       try {
@@ -51,6 +51,46 @@ async function texto() {
   }
 }
 
+// todo lo que se reconoce, muebles incluidos; se pregunta solo mientras la página está a la vista
+async function objetos() {
+  for (;;) {
+    const prendido = $("cosas").checked, camara = $("camara").value;
+    $("todo").hidden = !prendido;
+    if (!prendido) $("marcas").replaceChildren();
+    if (prendido && visible()) {
+      try {
+        const r = await fetch(`/avisos/ia/objetos?${new URLSearchParams({ camara })}`);
+        if (!r.ok) throw r.status;
+        const cosas = await r.json();
+        if (camara !== $("camara").value || !$("cosas").checked) continue;
+        const cuenta = new Map();
+        for (const c of cosas) cuenta.set(c.nombre, [...(cuenta.get(c.nombre) || []), c.seguridad]);
+        const textos = [...cuenta].map(([n, s]) => `${n}${s.length > 1 ? `, ${s.length} veces` : ""}, hasta ${Math.max(...s)} % de seguridad`);
+        const total = cosas.length ? `Reconoce ${cosas.length} ${cosas.length > 1 ? "cosas" : "cosa"} en este momento.` : "No reconoce nada en este momento.";
+        if ($("cuantos").textContent !== total) $("cuantos").textContent = total;
+        // solo se toca si cambió: así el lector de pantalla no pierde el lugar
+        if ([...$("objetos").children].map((li) => li.textContent).join("|") !== textos.join("|"))
+          $("objetos").replaceChildren(...textos.map((t) => Object.assign(document.createElement("li"), { textContent: t })));
+        $("marcas").replaceChildren(...cosas.map((c) => {
+          const d = document.createElement("div");
+          d.className = "marca";
+          [d.style.left, d.style.top, d.style.width, d.style.height] = c.caja.map((v) => `${v * 100}%`);
+          d.append(Object.assign(document.createElement("span"), { textContent: `${c.nombre} ${c.seguridad} %` }));
+          return d;
+        }));
+      } catch {
+        $("cuantos").textContent = "No se puede leer lo que reconoce. Se sigue intentando.";
+        $("objetos").replaceChildren();
+        $("marcas").replaceChildren();
+        await espera(3000);
+      }
+    }
+    await espera(prendido ? 2000 : 300);
+  }
+}
+
+$("camara").addEventListener("change", () => { $("marcas").replaceChildren(); $("objetos").replaceChildren(); $("cuantos").textContent = "Cargando."; });
 $("voz").addEventListener("change", () => $("resumen").setAttribute("aria-live", $("voz").checked ? "polite" : "off"));
 imagen();
 texto();
+objetos();

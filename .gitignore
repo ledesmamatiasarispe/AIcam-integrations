@@ -1,10 +1,8 @@
 # claves, datos de cada equipo y grabaciones: nunca van al repositorio
 .env
-config/*
-!config/config.ejemplo.yml
+config/
 grabaciones/
 avisos-datos/
-frigate-index.html
 debian-automatico/*
 !debian-automatico/LEEME.md
 !debian-automatico/armar.sh
@@ -13,3 +11,4 @@ debian-automatico/*
 !debian-automatico/grub.cfg
 !debian-automatico/preseed.cfg
 !debian-automatico/Containerfile
+__pycache__/
