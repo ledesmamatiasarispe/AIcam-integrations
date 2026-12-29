@@ -34,6 +34,7 @@ services:
       - "127.0.0.1:8972:8972"
     environment:
       TZ: America/Argentina/Buenos_Aires
+      DIRECCION: ${DIRECCION:-}  # la de la página, para que un aviso de ntfy abra lo que pasó
   # traduce las órdenes de movimiento para la cámara 1; sin puertos hacia afuera
   puente:
     container_name: puente

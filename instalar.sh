@@ -6,6 +6,7 @@ cd "$(dirname "$(readlink -f "$0")")"
 command -v docker >/dev/null && docker compose version >/dev/null 2>&1 || { sudo apt-get update -qq; sudo apt-get install -y docker.io docker-compose; }
 
 touch .env; chmod 600 .env  # direcciones y claves de las cámaras: las escribe agregar.py
+if ! grep -q ^DIRECCION= .env && nombre=$(tailscale status --json 2>/dev/null | grep -m1 -oP '"DNSName": "\K[^"]+(?=\.")'); then echo "DIRECCION=https://$nombre" >> .env; fi
 mkdir -p grabaciones/aicam avisos-datos/mirada config/model_cache
 [ -f config/model_cache/yolov9-s-320.onnx ] || { echo "Falta el modelo que reconoce personas: config/model_cache/yolov9-s-320.onnx (ver README)." >&2; exit 1; }
 [ -f avisos-datos/camaras.json ] || echo "Todavía no hay cámaras: se agregan con sudo python3 avisos/agregar.py"

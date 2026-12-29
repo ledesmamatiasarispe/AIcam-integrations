@@ -13,6 +13,7 @@ from marco import acceso, cartel, llave, manda, marco
 
 MOTOR = paginas.MOTOR
 NTFY = os.environ.get("NTFY_URL", "https://ntfy.sh")
+DIRECCION = os.environ.get("DIRECCION", "").rstrip("/")  # la de esta página, para los avisos de ntfy
 ARCHIVO = os.environ.get("AVISOS_ARCHIVO", "/datos/avisos.json")
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 NUMEROS = {  # nombre: (texto, mínimo, máximo)
@@ -26,7 +27,7 @@ GRABACION = {  # nombre: (texto, mínimo, máximo)
     "personas": ("Días que se guardan las personas, los animales y los vehículos detectados", 1, 365),
 }
 SENSIBILIDAD = {10: "Alta: detecta cambios chicos", 30: "Media", 50: "Baja: solo cambios grandes"}
-ESTATICOS = {f"/avisos/{n}": "text/css" if n.endswith("css") else "text/javascript" for n in ("estilo.css", "comun.js", "camaras.js", "camara.js", "video.js", "navegador.js", "movimiento.js", "linea.js", "ia.js", "caras.js", "rondas.js", "areas.js", "zonas.js")} | {
+ESTATICOS = {f"/avisos/{n}": "text/css" if n.endswith("css") else "text/javascript" for n in ("estilo.css", "comun.js", "camaras.js", "camara.js", "video.js", "mensaje.js", "navegador.js", "movimiento.js", "linea.js", "ia.js", "caras.js", "rondas.js", "areas.js", "zonas.js")} | {
     "/trabajador.js": "text/javascript", "/avisos/letra.woff2": "font/woff2", "/avisos/icono.svg": "image/svg+xml", "/avisos/app.json": "application/manifest+json"}
 # Todo lo que puede quien tiene permiso «mirar». Lo que no está acá se le niega: una ruta nueva queda cerrada hasta que alguien la agregue.
 MIRAR = {"GET": {"/", "/camara", "/historial", "/historial/ver", "/buscar", "/grabaciones", "/guardados", "/casos", "/casos/ver", "/casos/bajar", "/estadisticas", "/movimiento", "/lugares", "/lugares/ver", "/cuenta", "/avisos/navegador", "/datos", "/clip", "/video-rtc.js", "/api/ws"},
@@ -91,7 +92,8 @@ def merece_aviso(c, e, ahora):
 
 def mandar(c, titulo, texto, ir="/"):
     """Por la aplicación ntfy y a los navegadores anotados. Falla solo si no llegó por ninguno de los dos."""
-    cuerpo, falla = json.dumps({"topic": c["canal"], "title": titulo, "message": texto, "priority": 5}).encode(), None
+    # tocar el aviso abre la detección; esa página igual pide el ingreso
+    cuerpo, falla = json.dumps({"topic": c["canal"], "title": titulo, "message": texto, "priority": 5, **({"click": DIRECCION + ir} if DIRECCION else {})}).encode(), None
     try:
         urlopen(Request(NTFY, cuerpo, {"Content-Type": "application/json"}), timeout=15).close()
     except OSError as x:
@@ -186,16 +188,24 @@ def cuidar_camaras(s, c, todas, ahora):
 
 
 def vigilar():
-    avisados, ultimo = {}, {}  # id del evento -> hora; cámara -> hora del último aviso
+    avisados, ultimo = {i: time.time() for i, in aprender.hacer("SELECT id FROM avisados")}, {}  # id del evento -> hora; cámara -> hora del último aviso
     try:
         caidas = ronda.leer_json(CAIDAS, {})
     except (OSError, ValueError):  # se cortó la luz mientras se escribía
         caidas = {}
+    caidas.setdefault("al_dia", time.time())  # hasta cuándo se avisó todo lo que correspondía
     while True:
         try:
             ahora, c = time.time(), leer()
-            eventos = {e["id"]: e for e in pedir_eventos(in_progress=1) + pedir_eventos(after=ahora - 120)}
+            corte = ahora - caidas["al_dia"] > 120
+            desde = max(min(ahora, caidas["al_dia"]) - 120, ahora - 86400)
+            eventos = {e["id"]: e for e in pedir_eventos(in_progress=1) + pedir_eventos(after=desde, limit=500)}
             estado["motor"], opiniones = ahora, ronda.leer_json(opinion.ARCHIVO, {})
+            if corte and (viejos := atrasados(c, eventos.values(), avisados, opiniones, desde + 120, ahora)):
+                mandar(c, "Mientras no se podía avisar", contar_atrasados(viejos), ver_en(viejos[0]) if len(viejos) == 1 else "/historial")
+                for e in viejos:
+                    avisados[e["id"]] = estado["aviso"] = ahora
+                    aprender.anotar_aviso(e["id"])
             for e in eventos.values():
                 cam = e["camera"].removesuffix("_fija")  # los dos lentes de un mismo aparato avisan una sola vez
                 if e["id"] in avisados or ahora - ultimo.get(cam, 0) < c["pausa"] * 60 or not merece_aviso(c, e, ahora) or not opinion.avisar(e, opiniones, ahora):
@@ -204,8 +214,9 @@ def vigilar():
                 mandar(c, "Persona fuera de horario", f"{quien(e)}. {titulo_de(cam)}{": " + ", ".join(e["zonas"]) if e.get("zonas") else ""}. Apareció a las {hora}.", ver_en(e))
                 avisados[e["id"]] = ultimo[cam] = estado["aviso"] = ahora
                 aprender.anotar_aviso(e["id"])
+            caidas["al_dia"] = ahora
             if c.get("sonidos"):
-                oidos = {e["id"]: e for e in pedir_eventos(labels=",".join(c["sonidos"]), after=ahora - 120)}
+                oidos = {e["id"]: e for e in pedir_eventos(labels=",".join(c["sonidos"]), after=desde)}
                 for e in sonidos_que_avisan(c, oidos.values(), avisados, ultimo, ahora):
                     mandar(c, "Sonido fuera de horario", f"Parece {oido.SONIDOS[e['label']][1]}. {titulo_de(e['camera'].removesuffix('_fija'))}, a las {datetime.fromtimestamp(e['start_time']):%H:%M}.", ver_en(e))
                     avisados[e["id"]] = ultimo[e["camera"], e["label"]] = estado["aviso"] = ahora
@@ -228,6 +239,16 @@ def vigilar():
             estado["error"] = str(x)
             print("caídas:", x, file=sys.stderr, flush=True)
         time.sleep(5)
+
+
+def atrasados(c, eventos, avisados, opiniones, desde, ahora):
+    """Las personas que se vieron mientras no se podía avisar (sin internet, o el motor sin contestar) y ya no están. Van juntas en un solo aviso."""
+    return sorted((e for e in eventos if e.get("end_time") and desde - 15 < e["end_time"] < ahora - 120 and e["id"] not in avisados and merece_aviso(c, e, ahora) and opinion.avisar(e, opiniones, ahora)), key=lambda e: e["start_time"])
+
+
+def contar_atrasados(es):
+    lista = [f"{titulo_de(e['camera'].removesuffix('_fija'))} a las {datetime.fromtimestamp(e['start_time']):%H:%M}" for e in es]
+    return ("Hubo una detección de persona: " if len(es) == 1 else f"Hubo {len(es)} detecciones de personas: ") + "; ".join(lista[:5]) + (f"; y {len(lista) - 5} más" if len(lista) > 5 else "") + "."
 
 
 def leer_buscados():
@@ -407,9 +428,9 @@ def pagina_ia():
 
 def pagina_caras():
     if not leer_grabacion()["caras"]:
-        return cartel("Caras", "El reconocimiento de caras está apagado. Se prende en Avisos y horarios, en la parte de Grabación.",
+        return cartel("Caras conocidas", "El reconocimiento de caras está apagado. Se prende en Avisos y horarios, en la parte de Grabación.",
                       '<a class="boton" href="/avisos/#grabacion">Ir a prenderlo</a>')
-    return marco("Caras", """<p role="status" class="mensaje" id="mensaje"></p>
+    return marco("Caras conocidas", """<p role="status" class="mensaje" id="mensaje"></p>
 <section class="tarjeta"><h2>Cargar una persona</h2><p class="ayuda">Una sola persona por foto, de frente y con buena luz. Conviene cargar varias. Pedile permiso antes: las fotos quedan solo en esta PC.</p>
 <form id="cargar"><div class="fila"><label for="nombre">Nombre</label><input type="text" id="nombre" maxlength="40" autocomplete="off" required></div>
 <div class="fila"><label for="fotos">Fotos</label><input type="file" id="fotos" accept="image/*" multiple required></div><button>Cargar fotos</button></form></section>
@@ -628,7 +649,7 @@ class Web(BaseHTTPRequestHandler):
     def en_vivo(self, camara):
         """Une al navegador con go2rtc, que habla por esta misma conexión (websocket)."""
         clave, protocolo = self.headers.get("Sec-WebSocket-Key", ""), self.headers.get("Sec-WebSocket-Protocol", "")
-        if self.headers.get("Upgrade", "").lower() != "websocket" or not re.fullmatch(r"[\w+/=]{10,40}", clave) or not re.fullmatch(r"[\w-]*", protocolo) or self.ajeno():
+        if self.headers.get("Upgrade", "").lower() != "websocket" or not re.fullmatch(r"[A-Za-z0-9+/]{22}==", clave) or not re.fullmatch(r"[\w-]*", protocolo) or self.ajeno():
             return self.responder("No permitido", 403)
         todas = paginas.motor("estado")["camaras"]
         if camara not in todas:
@@ -637,6 +658,12 @@ class Web(BaseHTTPRequestHandler):
         with socket.create_connection((urlsplit(MOTOR).hostname, 1984), 10) as otro:
             otro.sendall((f"GET /api/ws?src={quote(todas[camara]['vivo'])} HTTP/1.1\r\nHost: go2rtc\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {clave}\r\n"
                           + (f"Sec-WebSocket-Protocol: {protocolo}\r\n" if protocolo else "") + "\r\n").encode())
+            empieza = b""
+            while b"\r\n\r\n" not in empieza and len(empieza) < 8192 and (x := otro.recv(4096)):
+                empieza += x
+            if not re.match(rb"HTTP/1\.[01] 101 ", empieza):  # si no aceptó, seguiría atendiendo pedidos por esta conexión, y go2rtc obedece cualquiera: no hay que dejarle pasar nada
+                return self.responder("El video no está disponible", 502)
+            self.connection.sendall(empieza)
             for s in (otro, self.connection):
                 s.settimeout(120)
 
@@ -781,7 +808,7 @@ class Web(BaseHTTPRequestHandler):
             with urlopen(f"http://ronda:8080/objetos/{camara}", timeout=15) as r:
                 return self.responder(r.read(), tipo="application/json")
         if ruta == "/":
-            return self.responder(paginas.camaras_en_vivo(q, modo(leer(), time.time()) if leer()["activo"] else ""))
+            return self.responder(paginas.camaras_en_vivo(q, modo(leer(), time.time()) if leer()["activo"] else "", leer().get("modo_hasta")))
         if ruta in paginas.PAGINAS:
             return self.responder(paginas.PAGINAS[ruta](q))
         if ruta in ensenar.PAGINAS:
@@ -945,6 +972,53 @@ class Web(BaseHTTPRequestHandler):
         pass
 
 
+def probar_atrasados():
+    """Se corta internet, pasa una persona, y vuelve: hay que contarlo una sola vez."""
+    import tempfile
+    g, d = globals(), time.time()
+    ev = lambda i, fin, **k: {"id": i, "camera": "a", "label": "person", "start_time": fin - 20, "end_time": fin, "data": {"top_score": .9}, **k}
+    todas = [ev("antes", d - 1500), ev("uno", d - 700), ev("dos", d - 600), ev("descartada", d - 650)]
+    salio, vueltas, antes = [], [], {k: g[k] for k in ("CAIDAS", "pedir_eventos", "mandar", "leer", "cuidar_camaras", "avisar_lugares", "leer_buscados", "time", "DIRECCION")} | {"o": opinion.ARCHIVO, "a": aprender.ARCHIVO, "m": paginas.motor}
+
+    class Reloj:
+        time = staticmethod(time.time)
+
+        def sleep(_):
+            vueltas.append(len(salio))
+            if len(vueltas) == 5:
+                raise SystemExit
+
+    def mandar(c, *a):
+        if len(vueltas) < 2:
+            raise OSError("sin internet")
+        salio.append(a)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        opinion.ARCHIVO, aprender.ARCHIVO, paginas.motor = tmp + "/o.json", tmp + "/a.db", lambda *a, **k: {"camaras": {}}
+        ronda.escribir_json(opinion.ARCHIVO, {"descartada": {"persona": False}})
+        ronda.escribir_json(tmp + "/c.json", {"al_dia": d - 1000})
+        g.update(CAIDAS=tmp + "/c.json", mandar=mandar, time=Reloj, cuidar_camaras=lambda *a: None, avisar_lugares=lambda *a: None, leer_buscados=lambda: {},
+                 leer=lambda: {**INICIAL, "modo": "afuera", "sonidos": []}, pedir_eventos=lambda **k: [e for e in todas if e["start_time"] > k.get("after", d)])
+        try:
+            vigilar()
+        except SystemExit:
+            pass
+        finally:
+            opinion.ARCHIVO, aprender.ARCHIVO, paginas.motor = antes.pop("o"), antes.pop("a"), antes.pop("m")
+            g.update(antes)
+    assert vueltas == [0, 0, 1, 1, 1] and salio[0][0] == "Mientras no se podía avisar" and "2 detecciones" in salio[0][1] and salio[0][2] == "/historial", (vueltas, salio)
+    pedidos, real = [], (g["urlopen"], navegador.mandar)
+    g.update(urlopen=lambda r, **k: pedidos.append(json.loads(r.data)) or __import__("io").BytesIO(), DIRECCION="https://x.example")
+    navegador.mandar = lambda *a, **k: 0
+    mandar_ = antes["mandar"]
+    mandar_({"canal": "x"}, "a", "b", "/historial/ver?id=1")
+    g["DIRECCION"] = ""
+    mandar_({"canal": "x"}, "a", "b")
+    g["urlopen"], navegador.mandar = real
+    g["DIRECCION"] = antes["DIRECCION"]
+    assert pedidos[0]["click"] == "https://x.example/historial/ver?id=1" and "click" not in pedidos[1]
+
+
 def probar_caidas():
     import tempfile
     global CAIDAS, mandar
@@ -1062,6 +1136,7 @@ def probar():
     assert ajustes_nuevos({**{k: [v] for k, v in g.items()}, "otros": ["on"]})["otros"] == 1
     assert not desde_formulario(f, c)["caidas"] and desde_formulario({**f, "caidas": ["on"]}, c)["caidas"]
     probar_caidas()
+    probar_atrasados()
     assert [pedazo(x, 100) for x in (None, "bytes=0-", "bytes=10-19", "bytes=-5", "bytes=90-900", "bytes=-", "x")] == [None, (0, 99), (10, 19), (95, 99), (90, 99), None, None]
     import io, tempfile
     real = CLIPS, paginas.motor, globals()["urlopen"]
@@ -1145,6 +1220,12 @@ def probar_permisos():
             llego.append(f"{s.command} {s.path}")
             s.rfile.read(int(s.headers.get("Content-Length") or 0))
             r = urlsplit(s.path).path.removeprefix("/api/")
+            if r == "ws" and "c1_vivo" not in s.path:  # como go2rtc: lo rechaza y sigue atendiendo por la misma conexión
+                s.send_response(400)
+                s.send_header("Content-Length", "0")
+                s.end_headers()
+                s.close_connection = False
+                return
             s.send_response(101 if r == "ws" else 200)
             s.send_header("Content-Type", "application/json")
             s.end_headers()
@@ -1154,7 +1235,7 @@ def probar_permisos():
                     time.sleep(.02)
             except OSError:
                 return
-            s.wfile.write(json.dumps({"id": 1} if s.command == "POST" else {"estado": {"camaras": {"c1": cam, "c2": {**cam, "mueve": False}}}, "events": [ev], "filtros": {"nombres": [], "zonas": [], "sinver": 1}, "guardados": [{"id": 1, "camara": "c1", "desde": 1e9, "hasta": 1e9 + 9, "nombre": "", "evento": ev["id"], "caso": None}],
+            s.wfile.write(json.dumps({"id": 1} if s.command == "POST" else {"estado": {"camaras": {"c1": cam, "c2": {**cam, "mueve": False, "vivo": "c2_vivo"}}}, "events": [ev], "filtros": {"nombres": [], "zonas": [], "sinver": 1}, "guardados": [{"id": 1, "camara": "c1", "desde": 1e9, "hasta": 1e9 + 9, "nombre": "", "evento": ev["id"], "caso": None}],
                                       "movimiento/c2": {"mirado": 0, "ratos": []}, "clip/c1": {"archivo": "x.mp4"}, "actividad": {}, "conserva/c1": {"dias": 30, "hay": False}, "estadisticas": {"desde": 1, "inicio": None, "que": {}}}.get(r, {"grabado": [], "eventos": [], "movido": []} if r.startswith("linea") else [])).encode())
 
         do_POST, log_message = do_GET, lambda *a: None
@@ -1296,6 +1377,17 @@ def probar_permisos():
             clave = re.search(r'id="recien" value="([\w-]+)"', texto)[1]
             sesiones["beto"] = ingreso.entrar("beto", clave, "2")
             assert vieja != sesiones["beto"] and pedir("beto", "POST", "/cuenta", cuerpo={"accion": "clave", "actual": clave, "nueva": "otra clave larga"})[0] == 200 and ingreso.entrar("beto", "otra clave larga", "2") and ingreso.permiso_de("beto") == "mirar"
+
+            # si el video no se acepta, por esa conexión no se puede colar otro pedido
+            llego.clear()
+            c = socket.create_connection(web.server_address, 10)
+            c.sendall(f"GET /api/ws?src=c2 HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nSec-WebSocket-Key: {'a' * 22}==\r\nCookie: aicam={sesiones['beto']}\r\n\r\nPOST /api/config HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n".encode())
+            todo = b""
+            while x := c.recv(65536):
+                todo += x
+            c.close()
+            time.sleep(.3)
+            assert b" 502 " in todo[:20] and not [x for x in llego if "config" in x], (todo[:200], llego)
 
             # dos pedidos seguidos por la misma conexión, de dos personas: a la segunda no le queda el permiso de la primera
             Web.protocol_version = "HTTP/1.1"

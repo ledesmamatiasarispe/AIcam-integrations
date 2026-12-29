@@ -2,7 +2,7 @@
 import html, json, os, sys, time
 from datetime import datetime, timedelta
 from urllib.error import HTTPError
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qsl, quote, urlencode
 from urllib.request import Request, urlopen
 import aprender, buscar, oido, opinion, ronda
 from ingreso import PERMISOS
@@ -14,7 +14,7 @@ QUE = {"person": "Persona", "car": "Auto", "dog": "Perro", "cat": "Gato", "bicyc
 UNO = {"person": "una persona", "car": "un auto", "dog": "un perro", "cat": "un gato", "bicycle": "una bicicleta", "motorcycle": "una moto", "bus": "un colectivo", "truck": "un camión", "bird": "un pájaro", "backpack": "una mochila", "handbag": "una cartera", "suitcase": "una valija"}
 DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 POR_PAGINA, RATO = 30, 300  # detecciones por página; segundos de cada pedazo de grabación
-MODOS = {"horario": ("Según los horarios", "Avisa si hay una persona fuera de los horarios que elegiste."), "casa": ("Estoy en casa", "Estás en casa: no avisa. A las 12 horas vuelve solo a los horarios."),
+MODOS = {"horario": ("Según los horarios", "Avisa si hay una persona fuera de los horarios que elegiste."), "casa": ("Estoy en casa", "Estás en casa: no avisa. Pasadas 12 horas vuelve solo a los horarios."),
          "afuera": ("Me voy", "No hay nadie: avisa a cualquier hora, hasta que lo cambies.")}
 PARTES = {"todo": ("Toda la imagen", 0, 1, 0, 1)} | {f"{v}{l}": (f"{tv} {tl}".strip().capitalize() or "En el centro", l / 3, (l + 1) / 3, v / 3, (v + 1) / 3)
                                                   for v, tv in enumerate(("arriba", "", "abajo")) for l, tl in enumerate(("a la izquierda", "", "a la derecha"))}
@@ -34,6 +34,9 @@ def titulos():
 
 def dura(segundos):
     s = max(round(segundos), 1)
+    if s >= 3600:  # con horas, los segundos no dicen nada
+        h, m = divmod(round(s / 60), 60)
+        return f"{h} hora{'s' * (h != 1)}" + f" y {m} minuto{'s' * (m != 1)}" * bool(m)
     m, s = divmod(s, 60)
     minutos = f"{m} minuto{'s' * (m != 1)}"
     return f"{s} segundo{'s' * (s != 1)}" if not m else minutos if not s else f"{minutos} y {s} segundo{'s' * (s != 1)}"
@@ -103,8 +106,8 @@ def ingreso(a="", falla=""):
 <button>Ingresar</button></form></section>""", ingreso=False)
 
 
-def camaras_en_vivo(q, modo="horario"):
-    """modo: el que está puesto, o vacío si los avisos están apagados."""
+def camaras_en_vivo(q, modo="horario", hasta=None):
+    """modo: el que está puesto, o vacío si los avisos están apagados. hasta: cuándo se vence."""
     todas = motor("estado")["camaras"]
     ultimo = motor("events?" + urlencode({"limit": 1, "descartadas": 0}))
     if ultimo:
@@ -113,7 +116,8 @@ def camaras_en_vivo(q, modo="horario"):
     faltan = motor("filtros")["sinver"]
     faltan = f'<p class="ultimo"><a href="/historial?sinver=1">{faltan} {"detección" if faltan == 1 else "detecciones"} sin ver</a></p>' if faltan else ""
     botones = "".join(f'<button class="segundo" name="modo" value="{k}" aria-pressed="{str(k == modo).lower()}">{t}</button>' for k, (t, _) in MODOS.items())
-    modos = f"""<section class="tarjeta"><h2>Avisos</h2><p role="status">{MODOS[modo][1] if modo else 'Los avisos están apagados.' + ' Se prenden en <a href="/avisos/">Avisos y horarios</a>.' * manda()}</p>{f'<form method="post" class="botones">{botones}</form>' if modo and manda() else ""}</section>"""
+    dice = f"Estás en casa: no avisa. Vuelve solo a los horarios a las {datetime.fromtimestamp(hasta):%H:%M}." if modo == "casa" and hasta else MODOS[modo][1] if modo else ""
+    modos = f"""<section class="tarjeta"><h2>Avisos</h2><p role="status" class="{"mensaje" if "hecho" in q else ""}">{dice if modo else 'Los avisos están apagados.' + ' Se prenden en <a href="/avisos/">Avisos y horarios</a>.' * manda()}</p>{f'<form method="post" class="botones">{botones}</form>' if modo and manda() else ""}</section>"""
     lugares = "".join(f'<li><a href="/lugares/ver?id={l["id"]}">{html.escape(l["nombre"])}: {html.escape(aprender.como_esta(l, time.time()))}</a></li>' for l in aprender.como_dict("SELECT * FROM lugares ORDER BY nombre"))
     lugares = f'<section class="tarjeta"><h2>Lugares</h2><ul class="lista">{lugares}</ul></section>' if lugares else ""
     lista = "".join(f"""<li data-camara="{n}"{"" if c["bien"] else ' class="caida"'}><a href="/camara?{urlencode({"c": n})}"><img class="video" alt="" width="640" height="360"><h2>{html.escape(c["titulo"])}</h2></a>
@@ -142,7 +146,7 @@ def una_camara(q):
     return marco(todas[n]["titulo"], f"""<div class="{"dos" if mover else ""}"><section class="tarjeta" id="vivo" data-camara="{n}" aria-label="En vivo"><div class="cuadro"><img class="video" id="foto" alt="" width="1280" height="720"></div>
 <p class="ve" id="resumen" role="status">Cargando…</p><p class="ayuda" id="ronda"></p>
 <p class="botones"><a class="boton segundo" href="/historial?{urlencode({"camara": n})}">Ver su historial</a><a class="boton segundo" href="/grabaciones?{urlencode({"camara": n})}">Ver sus grabaciones</a></p></section>{mover}</div>
-{hablar}{linea}<nav class="tarjeta" aria-labelledby="otras"><h2 id="otras">Otras cámaras</h2><ul class="fichas">{otras}</ul></nav><script type="module" src="/avisos/camara.js"></script><script type="module" src="/avisos/linea.js"></script>""", "/")
+{hablar}{linea}<nav class="tarjeta" aria-labelledby="otras"><h2 id="otras">Otras cámaras</h2><ul class="fichas">{otras}</ul></nav><script type="module" src="/avisos/camara.js"></script><script type="module" src="/avisos/linea.js"></script>""", "/", volver=("/", "Cámaras"))
 
 
 def linea_de_tiempo(camara, titulo, dia, nivel="h3"):
@@ -196,6 +200,11 @@ def una_hora(texto):
         return ""
 
 
+def filtros(q):
+    """Los filtros del Historial que hay en q, para poder volver a la misma lista."""
+    return urlencode({k: q[k] for k in ("camara", "que", "quien", "zona", "dia", "de", "a", "sinver", "descartadas", "antes") if q.get(k)})
+
+
 def historial(q):
     camaras, hay = titulos(), motor("filtros")
     quien, zona, de, a = q.get("quien", ""), q.get("zona", ""), una_hora(q.get("de", "")), una_hora(q.get("a", ""))
@@ -222,7 +231,8 @@ def historial(q):
     grupos = {}
     for e in lista[:POR_PAGINA]:
         grupos.setdefault(dia_en_palabras(datetime.fromtimestamp(e["start_time"])), []).append(e)
-    renglon = lambda e: (f'<li{" class=descartada" if e["descartada"] else ""}><a href="/historial/ver?{urlencode({"id": e["id"]})}"><img src="/api/events/{e["id"]}/thumbnail.jpg" alt="" loading="lazy" width="72" height="72">'
+    vuelta = {"v": v} if (v := filtros(q)) else {}
+    renglon = lambda e: (f'<li{" class=descartada" if e["descartada"] else ""}><a href="/historial/ver?{html.escape(urlencode({"id": e["id"], **vuelta}))}"><img src="/api/events/{e["id"]}/thumbnail.jpg" alt="" loading="lazy" width="72" height="72">'
                          f'<span>{"" if e["revisado"] else "<strong>Sin ver.</strong> "}{html.escape(contar(e, camaras))} {html.escape(razon(e))}</span></a></li>')
     cuerpo = "".join(f'<section class="tarjeta"><h2>{d}</h2><ul class="hechos">{"".join(map(renglon, es))}</ul></section>' for d, es in grupos.items())
     mas = ""
@@ -234,8 +244,9 @@ def historial(q):
     marcar = f'<form method="post"><input type="hidden" name="hasta" value="{lista[0]["start_time"]}"><button class="segundo" name="accion" value="vistos">Marcar todo como visto</button></form>' if manda() and hay["sinver"] and lista and "antes" not in q and all(x == "sin ver" for x in filtrado) else ""
     el_dia = dia or datetime.combine(datetime.now(), datetime.min.time())
     lineas = "" if "antes" in q else f'''<section class="tarjeta"><h2>Línea de tiempo, {dia_en_palabras(el_dia).lower()}</h2>{"".join(linea_de_tiempo(n, t, el_dia) for n, t in camaras.items() if camara in ("", n) or camara not in camaras)}</section><script type="module" src="/avisos/linea.js"></script>'''
-    sin_ver = f'<a href="/historial?sinver=1">Ver solo lo que falta ver: {hay["sinver"]}</a>' if hay["sinver"] and "sinver" not in q else "" if hay["sinver"] else "Ya viste todo."
-    return marco("Historial", f"""<p role="status" class="mensaje">{"Listo, quedó todo como visto." if q.get("hecho") == "vistos" else ""}</p>{buscador()}<p>{sin_ver}</p>{marcar}<p><a href="/guardados">Ver lo guardado para siempre</a></p><p><a href="/casos">Casos: los videos y las fotos de un mismo hecho, juntos</a></p><p><a href="/estadisticas">Ver estadísticas</a></p>{'<p><a href="/repaso">Repaso: contestar si acertó, para que aprenda</a></p>' if manda() else ""}<details class="filtro"><summary>Filtrar{html.escape(": " + ", ".join(filtrado)) if filtrado else ""}</summary><form>
+    hoy = datetime.now()
+    accesos = "".join(f'<a class="boton segundo" href="/historial?{ir}"{" aria-current=true" if filtros(q) == ir else ""}>{t}</a>' for ir, t in (("sinver=1", f'Sin ver: {hay["sinver"]}'), (f"dia={hoy:%Y-%m-%d}", "Hoy"), (f"dia={hoy - timedelta(days=1):%Y-%m-%d}", "Ayer")) if ir != "sinver=1" or hay["sinver"])
+    return marco("Historial", f"""<p role="status" class="mensaje">{"Listo, quedó todo como visto." if q.get("hecho") == "vistos" else ""}</p><p class="botones">{accesos}</p>{buscador()}<details class="filtro"><summary>Filtrar{html.escape(": " + ", ".join(filtrado)) if filtrado else ""}</summary><form>
 <div class="fila"><label for="camara">Cámara</label><select id="camara" name="camara">{opciones([("", "Todas"), *camaras.items()], camara)}</select></div>
 <div class="fila"><label for="que">Qué se vio</label><select id="que" name="que">{opciones([("", "Todo"), *((k, v) for k, v in QUE.items() if k not in OTROS or k == que or k in hay.get("tipos", []))], que)}</select></div>
 {elegir("quien", "Nombre reconocido", "Cualquiera", hay["nombres"], quien)}{elegir("zona", "Zona", "Todas", hay["zonas"], zona)}
@@ -245,7 +256,8 @@ def historial(q):
 <div class="fila">{llave("sinver", "sinver", "Solo lo que falta ver", "sinver" in q)}</div>
 <div class="fila">{llave("descartadas", "descartadas", "Mostrar también lo que la IA descartó", "descartadas" in q)}</div>
 <p class="botones"><button>Aplicar</button>{'<a class="boton segundo" href="/historial">Quitar filtros</a>' if filtrado else ""}</p></form></details>
-{lineas}{cuerpo or f'<p class="vacio">{"No hay nada con esos filtros." if filtrado else "Todavía no hay detecciones. Acá van a aparecer las personas, los animales, los vehículos y los sonidos fuertes."}</p>'}{mas}""", "/historial")
+{cuerpo or f'<p class="vacio">{"No hay nada con esos filtros." if filtrado else "Todavía no hay detecciones. Acá van a aparecer las personas, los animales, los vehículos y los sonidos fuertes."}</p>'}{mas}{marcar}{lineas}
+<nav class="tarjeta" aria-labelledby="mas"><h2 id="mas">Más del historial</h2><ul class="lista"><li><a href="/guardados">Lo guardado para siempre</a></li><li><a href="/casos">Casos: los videos y las fotos de un mismo hecho, juntos</a></li><li><a href="/estadisticas">Estadísticas</a></li>{'<li><a href="/repaso">Repaso: contestar si acertó, para que aprenda</a></li>' if manda() else ""}</ul></nav>""", "/historial")
 
 
 def tabla(titulo, columnas, filas):
@@ -280,7 +292,7 @@ def estadisticas(q):
     formulario = f"""<form class="renglon"><p><label for="camara">Cámara</label><select id="camara" name="camara">{opciones([("", "Todas"), *camaras.items()], camara)}</select></p>
 <p><label for="dias">Período</label><select id="dias" name="dias">{opciones(PERIODOS.items(), dias)}</select></p><button>Ver</button></form>"""
     if inicio is None:
-        return marco("Estadísticas", formulario + '<p class="vacio">Todavía no hay datos. Cuando las cámaras graben y detecten algo, acá vas a ver las cuentas.</p>', "/historial")
+        return marco("Estadísticas", formulario + '<p class="vacio">Todavía no hay datos. Cuando las cámaras graben y detecten algo, acá vas a ver las cuentas.</p>', "/historial", volver=("/historial", "Historial"))
     primero = max(datetime.fromtimestamp(d["desde"]), datetime.combine(inicio, datetime.min.time()))
     por_dia = [(x, d["dias"].get(f"{x:%Y-%m-%d}", 0)) for k in range((ahora - primero).days + 1) if (x := primero + timedelta(days=k))]
     por_hora = [(h, d["horas"].get(f"{h:02d}", 0)) for h in range(24)]
@@ -325,7 +337,7 @@ def estadisticas(q):
     rato = "hoy" if dias == 1 or not d["dias_movimiento"] else "último día" if d["dias_movimiento"] == 1 else f"últimos {d['dias_movimiento']} días"
     cuerpo += f"""<section class="tarjeta"><h2>Cómo anda el sistema</h2><p class="ayuda">Mucho movimiento con pocas detecciones, o muchas descartadas, puede ser una rama, una sombra o un bicho en la lente.{f" El movimiento se cuenta solo en ese rato, {rato}, porque lo que se grabó antes sin movimiento ya se borró." if d["dias_movimiento"] < dias else ""}</p>
 {tabla("Movimiento y detecciones descartadas por cámara", ("Cámara", f"Tiempo con movimiento, {rato}", f"Falsas, {cuando.removeprefix('en los ')}"), [(camaras.get(n, n), ir(camara=n, descartadas="on") if d["falsas"].get(n) and n in camaras else "", movido(n), d["falsas"].get(n, 0)) for n in lista])}</section>"""
-    return marco("Estadísticas", formulario + cuerpo, "/historial")
+    return marco("Estadísticas", formulario + cuerpo, "/historial", volver=("/historial", "Historial"))
 
 
 def encontrar(q):
@@ -343,7 +355,7 @@ def encontrar(q):
                         f'<span>{dia_en_palabras(datetime.fromtimestamp(e["start_time"]))}. {html.escape(contar(e, camaras))}</span></a></li>' for e in [hay[i] for i, p in puntos.items() if i in hay and (p >= buscar.MUESTRA or hay[i]["label"] == tipo)][:20])
         resultado = f"""<section class="tarjeta"><h2>Lo más parecido a «{html.escape(texto)}»</h2>{f'<p class="ayuda">Van de más a menos parecido. Puede haber alguna equivocada.</p><ul class="hechos">{lista}</ul>' if lista else '<p class="vacio" role="status">No encontré nada parecido. Busca solo en las fotos de lo que detectaron las cámaras, no en toda la grabación.</p>'}
 {f'<p><a class="boton segundo" href="/avisos/buscados?{html.escape(urlencode({"texto": texto}))}">Avisarme cuando aparezca esto</a></p>' if manda() else ""}</section>"""
-    return marco("Buscar", f"""{buscador(texto, opciones([("", "Todas"), *camaras.items()], camara))}{resultado}<p><a class="boton segundo" href="/historial">Volver al historial</a></p>""", "/historial")
+    return marco("Buscar", f"""{buscador(texto, opciones([("", "Todas"), *camaras.items()], camara))}{resultado}<p><a class="boton segundo" href="/historial">Volver al historial</a></p>""", "/historial", volver=("/historial", "Historial"))
 
 
 def buscador(texto="", camaras=""):
@@ -383,7 +395,7 @@ def opinar(e, id=""):
         return r
     r += f"""<form method="post" class="renglon">{id}<p><label for="es">Si se confundió, qué era en realidad</label><select id="es" name="es">{opciones([("", "Elegí"), *((k, v[0].upper() + v[1:]) for k, v in UNO.items() if k != que)], "")}</select></p>{boton("otra", "Era otra cosa")}</form>"""
     if que == "person":
-        return r + '<p class="ayuda">Para que reconozca a una persona por su nombre está <a href="/avisos/caras">Caras</a>.</p>'
+        return r + '<p class="ayuda">Para que reconozca a una persona por su nombre está <a href="/avisos/caras">Caras conocidas</a>.</p>'
     sabidos = "".join(f'<option value="{html.escape(n)}">' for n, in aprender.hacer("SELECT DISTINCT nombre FROM marcas WHERE nombre != '' ORDER BY 1"))
     return r + f"""<form method="post" class="renglon">{id}<p><label for="nombre">Esto es… (un nombre, por ejemplo: Toby, o mi auto)</label><input type="text" id="nombre" name="nombre" maxlength="40" autocomplete="off" list="sabidos"></p><datalist id="sabidos">{sabidos}</datalist>{boton("nombre", "Ponerle ese nombre")}</form>"""
 
@@ -410,7 +422,7 @@ def calificar(e, accion, uno):
         raise Falta("Falta elegir qué era en realidad.")
     if accion == "nombre":
         if que == "person" or sonido:
-            raise Falta("Los nombres de acá son para animales y cosas. Para las personas está Caras, en Ajustes.")
+            raise Falta("Los nombres de acá son para animales y cosas. Para las personas está Caras conocidas, en Ajustes.")
         if not (nombre := aprender.nombre_limpio(uno("nombre"))):
             raise Falta("Falta escribir el nombre.")
     foto = None
@@ -440,6 +452,9 @@ def ver(q):
     e, camaras = hay[0], titulos()
     if not e["revisado"] and manda():  # el «visto» es de todos
         motor("vistos", "POST", json.dumps({"id": e["id"]}).encode())
+    v = filtros(dict(parse_qsl(q.get("v", ""))))  # la lista de donde vino; se arma de nuevo: no se usa lo que llegó
+    siguiente = next((x for x in motor("events?" + urlencode({"limit": 2, "sinver": 1, "descartadas": 0, "before": e["start_time"]})) if x["id"] != e["id"]), None) if manda() else None
+    siguiente = f'<a class="boton segundo" href="/historial/ver?{html.escape(urlencode({"id": siguiente["id"], **({"v": v} if v else {})}))}">Siguiente sin ver</a>' if siguiente else ""
     rato = urlencode(tramo(e))
     c = motor(f"conserva/{e['camera']}?" + urlencode({k: v for k, v in tramo(e).items() if k != "camara"}))
     porque = [razon(e), "No quedó registrado si una segunda mirada lo confirmó." if e["label"] == "person" and e["data"]["description"] is None else "", f"Zona: {', '.join(e['zonas'])}." if e.get("zonas") else "", aviso(e),
@@ -456,12 +471,12 @@ def ver(q):
         x0, y0, x1, y1 = (v * 100 for v in e["caja"])
         foto = f'<p>El recuadro marca lo que la IA tomó como {html.escape(QUE.get(e["label"], e["label"]).lower())}: {lugar(e["caja"])}.</p><div class="cuadro">{foto}<div class="recuadro{" bajo" if y0 < 12 else ""}{" derecha" if x0 > 65 else ""}" aria-hidden="true" style="left:{x0:.2f}%;top:{y0:.2f}%;width:{x1 - x0:.2f}%;height:{y1 - y0:.2f}%"><span>{html.escape(que)}</span></div></div>'
     return marco("Detección", f"""<p role="status" class="mensaje">{HECHO.get(q.get("hecho"), "")}</p><p class="ve">{html.escape(contar(e, camaras))}</p><p class="ayuda">{dia_en_palabras(d)}.</p>
-<video class="video" id="video" controls autoplay muted playsinline preload="auto" aria-label="Video de la detección" src="/clip?{html.escape(rato)}"></video><p role="status" id="aviso"></p>
-<p class="botones"><a class="boton" href="/clip?{html.escape(rato)}&amp;bajar=1" download>Descargar el video</a><a class="boton segundo" href="/grabaciones?{html.escape(entera)}">Ver qué pasó antes y después</a><a class="boton segundo" href="/historial">Volver al historial</a></p>
+<video class="video" id="video" controls playsinline preload="auto" aria-label="Video de la detección" src="/clip?{html.escape(rato)}"></video><p role="status" id="aviso"></p>
+<p class="botones"><button type="button" id="reproducir">Reproducir con sonido</button><a class="boton" href="/clip?{html.escape(rato)}&amp;bajar=1" download>Descargar el video</a><a class="boton segundo" href="/grabaciones?{html.escape(entera)}">Ver qué pasó antes y después</a>{siguiente}</p>
 {botones}
 <section class="tarjeta"><h2>Por qué se guardó</h2>{porque}</section>
 <section class="tarjeta"><h2>{"Qué se detectó" if e.get("caja") else "Foto"}</h2>{foto}</section>
-{f'<section class="tarjeta"><h2>Agregar a un caso</h2>{agregar_a_caso(caso)}</section>' if manda() else ""}<script src="/avisos/video.js"></script>""", "/historial")
+{f'<section class="tarjeta"><h2>Agregar a un caso</h2>{agregar_a_caso(caso)}</section>' if manda() else ""}<script src="/avisos/video.js"></script>""", "/historial", volver=("/historial" + "?" * bool(v) + v, "Historial"))
 
 
 def grabaciones(q):
@@ -492,15 +507,15 @@ def grabaciones(q):
         rato = html.escape(urlencode({"camara": camara, "desde": round(desde), "hasta": round(hasta), "rapido": 1}))
         video = f"""<section><h2>{html.escape(camaras[camara])}, acelerado. {dia_en_palabras(dia)}, de {hora(desde)} a {hora(hasta)}</h2>{porque}
 <p class="ayuda">Prepararlo tarda hasta un minuto. Muestra una imagen cada {30 if horas_rapido == 12 else 10} segundos, así que algo muy rápido puede no aparecer: para eso está el Historial.</p>
-<video class="video" id="video" controls autoplay muted playsinline preload="auto" aria-label="Grabación acelerada" src="/clip?{rato}"></video><p role="status" id="aviso"></p>
-<p class="botones"><a class="boton segundo" href="/clip?{rato}&amp;bajar=1" download>Descargar</a></p></section><script src="/avisos/video.js"></script>"""
+<video class="video" id="video" controls playsinline preload="auto" aria-label="Grabación acelerada" src="/clip?{rato}"></video><p role="status" id="aviso"></p>
+<p class="botones"><button type="button" id="reproducir">Reproducir con sonido</button><a class="boton segundo" href="/clip?{rato}&amp;bajar=1" download>Descargar</a></p></section><script src="/avisos/video.js"></script>"""
     elif desde:
         guardar = f"""<form method="post" class="renglon"><input type="hidden" name="camara" value="{html.escape(camara)}"><input type="hidden" name="desde" value="{round(desde)}"><p><label for="nombre">Nombre (si querés)</label><input type="text" id="nombre" name="nombre" maxlength="60" autocomplete="off"></p>{campos_caso("Agregar a un caso (si querés)", "Ninguno")}
 <button class="segundo" name="accion" value="guardar">Guardar estos 5 minutos para siempre</button></form>""" if manda() else ""
         rato = html.escape(urlencode({"camara": camara, "desde": round(desde), "hasta": round(desde + RATO)}))
         video = f"""<section><h2>{html.escape(camaras[camara])}. {dia_en_palabras(dia)}, de {hora(desde)} a {hora(desde + RATO)}</h2>{porque}
-<video class="video" id="video" controls autoplay muted playsinline preload="auto" aria-label="Grabación" src="/clip?{rato}"></video><p role="status" id="aviso"></p>
-<p class="botones"><a class="boton segundo" href="{ir(desde - RATO)}">5 minutos antes</a><a class="boton segundo" href="{ir(desde + RATO)}">5 minutos después</a><a class="boton segundo" href="/clip?{rato}&amp;bajar=1" download>Descargar</a></p>
+<video class="video" id="video" controls playsinline preload="auto" aria-label="Grabación" src="/clip?{rato}"></video><p role="status" id="aviso"></p>
+<p class="botones"><button type="button" id="reproducir">Reproducir con sonido</button><a class="boton segundo" href="{ir(desde - RATO)}">5 minutos antes</a><a class="boton segundo" href="{ir(desde + RATO)}">5 minutos después</a><a class="boton segundo" href="/clip?{rato}&amp;bajar=1" download>Descargar</a></p>
 {guardar}</section><script src="/avisos/video.js"></script>"""
     return marco("Grabaciones", f"""<form class="renglon"><p><label for="camara">Cámara</label><select id="camara" name="camara">{opciones(camaras.items(), camara)}</select></p>
 <p><label for="dia">Día</label><input type="date" id="dia" name="dia" value="{dia:%Y-%m-%d}" required></p>
@@ -565,7 +580,7 @@ def movimiento(q):
 <div class="renglon">{"".join(numero(k, v, t) for k, v, t in zip(LADOS, valores, ("Izquierda", "Derecha", "Arriba", "Abajo")))}</div></fieldset>
 <div class="renglon"><p><label for="dia">Día</label><input type="date" id="dia" name="dia" value="{dia:%Y-%m-%d}" required></p>
 <p><label for="de">Desde</label><input type="time" id="de" name="de" value="{de}"></p><p><label for="a">Hasta (vacío: fin del día)</label><input type="time" id="a" name="a" value="{a}"></p></div>
-<div class="fila">{llave("todo", "todo", "Incluir también lo que se mueve siempre, como ramas o alguien trabajando en ese lugar", "todo" in q)}</div><button>Buscar</button></form><script type="module" src="/avisos/movimiento.js"></script>""", "/grabaciones")
+<div class="fila">{llave("todo", "todo", "Incluir también lo que se mueve siempre, como ramas o alguien trabajando en ese lugar", "todo" in q)}</div><button>Buscar</button></form><script type="module" src="/avisos/movimiento.js"></script>""", "/grabaciones", volver=("/grabaciones", "Grabaciones"))
 
 
 class Falta(ValueError):
@@ -630,7 +645,7 @@ def casos(q):
     return marco("Casos", f"""<p role="status" class="mensaje">{"Caso borrado. Los videos siguen en Lo guardado para siempre." if q.get("hecho") == "borrar" else ""}</p><p class="ayuda">Un caso junta en un solo lugar los videos y las fotos de un mismo hecho, de todas las cámaras.</p>
 {f'<ul class="indice">{lista}</ul>' if lista else '<p class="vacio">Todavía no hay casos.</p>'}
 {crear}
-<p><a class="boton segundo" href="/historial">Volver al historial</a></p>""", "/historial")
+<p><a class="boton segundo" href="/historial">Volver al historial</a></p>""", "/historial", volver=("/historial", "Historial"))
 
 
 HECHO_CASO = {"crear": "Caso creado. Ahora agregale videos desde el Historial, Grabaciones o Lo guardado para siempre.", "agregar": "Agregado al caso. Queda guardado para siempre.", "editar": "Cambios guardados.", "sacar": "Lo saqué del caso. El video sigue en Lo guardado para siempre."}
@@ -658,7 +673,7 @@ def ver_caso(q):
     return marco("Caso: " + c["nombre"], f"""<p role="status" class="mensaje">{HECHO_CASO.get(q.get("hecho"), "")}</p>
 <section class="tarjeta"><h2>{cuantos_videos(len(c["guardados"]))}{", del más viejo al más nuevo" if len(c["guardados"]) > 1 else ""}</h2>{bajar}{f'<ul class="lista">{lista}</ul>' if lista else '<p class="vacio">Todavía no tiene videos.</p>' if not manda() else '<p class="vacio">Se agregan desde una detección del Historial, desde Grabaciones o desde <a href="/guardados">Lo guardado para siempre</a>.</p>'}</section>
 {notas}
-<p><a class="boton segundo" href="/casos">Volver a los casos</a></p>""", "/historial")
+<p><a class="boton segundo" href="/casos">Volver a los casos</a></p>""", "/historial", volver=("/casos", "Casos"))
 
 
 def guardados(q):
@@ -669,10 +684,10 @@ def guardados(q):
     uno = next((g for g in todos if str(g["id"]) == q.get("quitar")), None)
     if uno and manda():
         return marco("Dejar de guardar", f"""<p class="ve">{html.escape(linea(uno))}</p><p>{"Sale también del caso en el que está. " if uno["caso"] else ""}Vuelve a tener fecha de vencimiento, como el resto. Si ya la pasó, se borra dentro de la próxima hora y no se puede recuperar.</p>
-<form method="post" class="botones"><input type="hidden" name="id" value="{uno["id"]}"><button name="accion" value="quitar">Dejar de guardarlo</button><a class="boton segundo" href="/guardados">Dejarlo guardado</a></form>""", "/historial")
+<form method="post" class="botones"><input type="hidden" name="id" value="{uno["id"]}"><button name="accion" value="quitar">Dejar de guardarlo</button><a class="boton segundo" href="/guardados">Dejarlo guardado</a></form>""", "/historial", volver=("/historial", "Historial"))
     uno = next((g for g in todos if str(g["id"]) == q.get("caso")), None)
     if uno and manda():
-        return marco("Agregar a un caso", f"""<p class="ve">{html.escape(linea(uno))}</p>{agregar_a_caso(uno["caso"], f'<input type="hidden" name="id" value="{uno["id"]}">')}<p><a class="boton segundo" href="/guardados">Volver a lo guardado</a></p>""", "/historial")
+        return marco("Agregar a un caso", f"""<p class="ve">{html.escape(linea(uno))}</p>{agregar_a_caso(uno["caso"], f'<input type="hidden" name="id" value="{uno["id"]}">')}<p><a class="boton segundo" href="/guardados">Volver a lo guardado</a></p>""", "/historial", volver=("/historial", "Historial"))
     nombres = {c["id"]: c["nombre"] for c in motor("casos")}
     def ir(g):
         if g["evento"]:
@@ -682,7 +697,7 @@ def guardados(q):
     lista = "".join(f'<li class="fila"><a href="{html.escape(ir(g))}">{html.escape(linea(g))}</a>{f'<a href="/casos/ver?id={g["caso"]}">En el caso {html.escape(nombres[g["caso"]])}</a>' if g["caso"] in nombres else ""}{f'''<a class="boton segundo" href="/guardados?caso={g["id"]}">{"Cambiar de caso" if g["caso"] in nombres else "Agregar a un caso"}<span class="oculto">: {html.escape(linea(g))}</span></a><a class="boton segundo" href="/guardados?quitar={g["id"]}">Dejar de guardar<span class="oculto">: {html.escape(linea(g))}</span></a>''' if manda() else ""}</li>' for g in todos)
     mensaje = {"guardar": "Guardado. No se borra solo.", "quitar": "Ya no está guardado."}.get(q.get("hecho"), "")
     return marco("Guardado para siempre", f"""<p role="status" class="mensaje">{mensaje}</p><p class="ayuda">Esto no se borra aunque pasen los días o falte lugar en el disco.</p>
-{f'<ul>{lista}</ul>' if todos else '<p class="vacio">Todavía no guardaste nada. Se guarda desde una detección del Historial o desde Grabaciones.</p>' if manda() else '<p class="vacio">Todavía no hay nada guardado.</p>'}<p><a class="boton segundo" href="/historial">Volver al historial</a></p>""", "/historial")
+{f'<ul>{lista}</ul>' if todos else '<p class="vacio">Todavía no guardaste nada. Se guarda desde una detección del Historial o desde Grabaciones.</p>' if manda() else '<p class="vacio">Todavía no hay nada guardado.</p>'}<p><a class="boton segundo" href="/historial">Volver al historial</a></p>""", "/historial", volver=("/historial", "Historial"))
 
 
 def pedido(ruta, q, uno):
@@ -701,7 +716,8 @@ def pedido(ruta, q, uno):
             mandar(f"guardados/{next(g['id'] for g in motor('guardados') if g['evento'] == i)}/quitar", {})
         elif accion in ("falsa", "real", "otra", "nombre", "borrar"):
             accion = calificar(e, accion, uno)
-        return "/historial/ver?" + urlencode({"id": i, "hecho": accion})
+        v = filtros(dict(parse_qsl(q.get("v", ""))))
+        return "/historial/ver?" + urlencode({"id": i, "hecho": accion, **({"v": v} if v else {})})
     if ruta == "/historial" and accion == "vistos":
         mandar("vistos", {"hasta": float(uno("hasta"))})
         return "/historial?hecho=vistos"
@@ -754,7 +770,7 @@ def personas(hay, yo, quitar="", mensaje="", mal=False, nombre="", clave=None):
     if quitar in hay and quitar != yo:
         u = html.escape(quitar)
         return marco(f"Quitar a {quitar}", f"""<p>{u} no va a poder entrar más. Se cierran sus sesiones y sus aparatos dejan de recibir avisos.</p>
-<form method="post" action="/personas" class="botones"><input type="hidden" name="usuario" value="{u}"><button name="accion" value="quitar">Sí, quitar a {u}</button><a class="boton segundo" href="/personas">No, volver a Personas</a></form>""", "/personas")
+<form method="post" action="/personas" class="botones"><input type="hidden" name="usuario" value="{u}"><button name="accion" value="quitar">Sí, quitar a {u}</button><a class="boton segundo" href="/personas">No, volver</a></form>""", "/personas")
     def una(i, u, permiso):
         n = html.escape(u)
         if u == yo:
@@ -763,7 +779,7 @@ def personas(hay, yo, quitar="", mensaje="", mal=False, nombre="", clave=None):
 <button class="segundo" name="accion" value="permiso">Cambiar permiso<span class="oculto"> de {n}</span></button><button class="segundo" name="accion" value="clave">Crear una clave nueva<span class="oculto"> para {n}</span></button><a class="boton segundo" href="/personas?{urlencode({"quitar": u})}">Quitar<span class="oculto"> a {n}</span></a></div></form></li>"""
     nueva = f"""<section class="tarjeta"><h2>Clave de {html.escape(clave[0])}</h2><p class="ayuda" id="unica">Copiala ahora: no se vuelve a mostrar. Los guiones son parte de la clave. Después la puede cambiar en Cuenta.</p>
 <div class="fila"><label for="recien">Clave</label><input type="text" id="recien" value="{html.escape(clave[1])}" aria-describedby="unica" autocomplete="off" spellcheck="false" readonly></div></section>""" if clave else ""
-    return marco("Personas", f"""<p role="status" class="mensaje{" mal" if mal else ""}">{html.escape(mensaje)}</p>{nueva}
+    return marco("Quiénes pueden entrar", f"""<p role="status" class="mensaje{" mal" if mal else ""}">{html.escape(mensaje)}</p>{nueva}
 <section class="tarjeta"><h2>Quiénes pueden entrar</h2><p class="ayuda">«Solo mirar» ve las cámaras, el historial y las grabaciones, y recibe avisos en sus aparatos. No mueve cámaras, no guarda ni borra, y no cambia ajustes. Al cambiarle a alguien el permiso o la clave, tiene que volver a ingresar.</p>
 <ul>{"".join(una(i, u, p) for i, (u, p) in enumerate(hay.items()))}</ul></section>
 <section class="tarjeta"><h2>Agregar una persona</h2><form method="post" action="/personas"><div class="fila"><label for="nuevo">Nombre para ingresar</label><input type="text" id="nuevo" name="usuario" maxlength="30" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="como" value="{html.escape(nombre)}"></div>
@@ -780,7 +796,7 @@ def probar():
     acceso.permiso, base, carpeta = "todo", aprender.ARCHIVO, tempfile.TemporaryDirectory()
     aprender.ARCHIVO = carpeta.name + "/a.db"
     real, t = motor, datetime(2026, 12, 29, 19, 15).timestamp()
-    assert [dura(x) for x in (0, 1, 13, 60, 61, 125)] == ["1 segundo", "1 segundo", "13 segundos", "1 minuto", "1 minuto y 1 segundo", "2 minutos y 5 segundos"]
+    assert [dura(x) for x in (0, 1, 13, 60, 61, 125)] == ["1 segundo", "1 segundo", "13 segundos", "1 minuto", "1 minuto y 1 segundo", "2 minutos y 5 segundos"] and [dura(x) for x in (3600, 7260, 21304)] == ["1 hora", "2 horas y 1 minuto", "5 horas y 55 minutos"]
     assert dia_en_palabras(datetime(2026, 12, 28), datetime(2026, 12, 29, 8)) == "Ayer, lunes 28/12"
     e = {"id": "1-a", "camera": "c1", "label": "person", "sub_label": "Ana_Paz", "start_time": t, "end_time": t + 13, "descartada": True, "guardado": False, "revisado": False, "data": {"top_score": .8, "description": "<b>nota"}}
     assert contar(e, {"c1": "Patio"}) == "Persona, parece Ana Paz. Patio, 19:15, duró 13 segundos."
@@ -882,6 +898,10 @@ def probar():
     assert 'value="casa" aria-pressed="true"' in camaras_en_vivo({}, "casa") and "aria-pressed" not in camaras_en_vivo({}, "")
     pedidos.clear()
     assert "vistos" not in pedidos and ver({"id": "1-a"}) and "vistos" in pedidos
+    h = historial({"camara": next(iter(titulos())), "que": "person"})
+    assert "v=camara" in h and h.index("ver?id=") < h.index("Línea de tiempo") and "Ayer</a>" in h
+    h = ver({"id": "1-a", "v": "que=person&x=1&dia=\"><b>"})
+    assert 'href="/historial?que=person&amp;dia=%22%3E%3Cb%3E">Volver a Historial' in h and "Reproducir con sonido" in h and "autoplay" not in h and "x=1" not in h
     assert "rapido=1" in grabaciones({"camara": "c1", "dia": "2026-12-28", "hora": "19:15", "rapido": "4"}) and "rapido=1" not in grabaciones({"camara": "c1", "dia": "2026-12-28", "hora": "19:15", "rapido": "9"})
     todo = [f(q) for f in PAGINAS.values() for q in ({"c": "c1", "id": "1-a", "camara": "c1", "dia": "2026-12-29", "hora": "19:15"}, {"c": '"><script>', "dia": '"><script>', "hora": '"><script>', "camara": '"><script>', "antes": "x"})]
     assert all("<x>" not in p and '"><script>' not in p for p in todo) and todo[2 * list(PAGINAS).index("/grabaciones")].count("Desde las") == 1, "falta escapar"

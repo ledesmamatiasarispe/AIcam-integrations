@@ -2,6 +2,7 @@
 import { VideoRTC } from "/video-rtc.js";
 import { datos, espera, foto, frase, poner, visible } from "/avisos/comun.js";
 const $ = (id) => document.getElementById(id), camara = $("vivo").dataset.camara;
+let callado = false; // mientras se graba la voz no cambia ningún texto: el lector de pantalla lo diría, y quedaría en el mensaje
 
 class Vivo extends VideoRTC {
   oninit() {
@@ -26,11 +27,12 @@ vivo.src = `/api/ws?src=${encodeURIComponent(camara)}`;
 })();
 (async () => {
   for (;;) {
-    if (visible()) try {
+    if (visible() && !callado) try {
       const c = (await datos()).camaras[camara];
+      if (callado) continue; // empezó a grabar mientras llegaban los datos
       poner($("resumen"), frase(c));
       poner($("ronda"), c.ronda || "");
-    } catch { poner($("resumen"), "El sistema no responde. Se sigue intentando.") }
+    } catch { if (!callado) poner($("resumen"), "El sistema no responde. Se sigue intentando.") }
     await espera(2000);
   }
 })();
@@ -90,6 +92,7 @@ if ($("hablar")) {
     const microfono = await navigator.mediaDevices.getUserMedia({ audio: true }), muda = vivo.video?.muted;
     let reloj;
     try {
+      callado = true;
       if (vivo.video) vivo.video.muted = true; // que no se grabe lo que se oye de la cámara
       decir("Grabando después del tono.");
       if (await Promise.race([eleccion, espera(2500)])) return null; // mientras, el lector de pantalla termina de hablar: si no, se graba
@@ -106,6 +109,7 @@ if ($("hablar")) {
       return como === "cancelar" ? null : new Blob(trozos);
     } finally {
       clearInterval(reloj);
+      callado = false;
       poner($("cuanto"), "");
       for (const p of microfono.getTracks()) p.stop();
       if (vivo.video) vivo.video.muted = muda;

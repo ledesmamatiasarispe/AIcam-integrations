@@ -61,6 +61,7 @@ code { padding: .25rem .5rem; border-radius: .25rem; background: hsl(var(--secon
 .tarjeta { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; align-content: start; margin-top: 1rem; scroll-margin-top: 1rem }
 .tarjeta:first-of-type { margin-top: 0 }
 .tarjeta form { display: grid; gap: 0; max-width: 44rem }
+.tarjeta form.botones { display: flex; gap: .5rem }
 .fila { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; padding: .75rem 0; border-top: 1px solid hsl(var(--secondary-highlight)); max-width: 44rem }
 .fila > label:not(.llave) { flex: 1 1 14rem }
 fieldset.fila { margin: 0; border-width: 1px 0 0; min-width: 0 }
@@ -82,7 +83,7 @@ button:hover, .boton:hover { background: hsl(var(--selected) / .85) }
 button:disabled { opacity: .6; cursor: default }
 .segundo { background: hsl(var(--secondary)); color: hsl(var(--foreground)) }
 .segundo:hover { background: hsl(var(--secondary-highlight)) }
-[aria-pressed=true], .segundo:active { background: hsl(var(--selected)); color: hsl(var(--selected-foreground)) }
+[aria-pressed=true], .boton[aria-current], .segundo:active { background: hsl(var(--selected)); color: hsl(var(--selected-foreground)) }
 .botones { display: flex; flex-wrap: wrap; gap: .5rem; max-width: none }
 form > button, form > .botones { margin-top: 1rem }
 

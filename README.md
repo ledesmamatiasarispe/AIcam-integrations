@@ -49,7 +49,7 @@ Todo el video 3 días, lo que tuvo movimiento fuera de lo habitual 7 días (un �
 `avisos/` manda un aviso al teléfono cuando hay una persona fuera del horario permitido.
 Los horarios, los días de grabación y la sensibilidad se cambian en Ajustes, "Avisos y horarios".
 Los avisos llegan por la aplicación [ntfy](https://ntfy.sh): hay que instalarla y suscribirse al canal que muestra esa página. Por ntfy.sh pasa solo el texto, sin imágenes.
-Pruebas: `python3 avisos/avisos.py probar`, igual con `motor.py`, `paginas.py`, `aprender.py`, `ensenar.py`, `ingreso.py`, `agregar.py`, `ronda.py`, `opinion.py`, `mirada.py`, `buscar.py`, `oido.py` y `puente_onvif.py`; `entorno.py` y `panorama.py` sin nada más.
+Pruebas: `python3 avisos/avisos.py probar`, igual con `motor.py`, `paginas.py`, `aprender.py`, `ensenar.py`, `ingreso.py`, `agregar.py`, `ronda.py`, `opinion.py`, `mirada.py`, `buscar.py`, `oido.py`, `vigia.py` y `puente_onvif.py`; `entorno.py` y `panorama.py` sin nada más.
 
 ## Zonas
 
@@ -69,9 +69,15 @@ El Historial y la página de cada cámara tienen una línea de tiempo del día c
 
 En Ajustes, "Avisos en este aparato" manda los avisos directo al navegador, sin instalar nada. En iPhone hay que agregar antes la página a la pantalla de inicio.
 
+## Si el sistema se calla
+
+Si se corta la luz o internet, o falla la PC, esta no puede avisar. En otra computadora, siempre prendida y en otra red, se corre `./vigia.sh DIRECCION`: mira cada minuto y avisa por ntfy a los 5 minutos sin señales, y cuando vuelven. Si es esa computadora la que se quedó sin red, no avisa.
+Las personas que se vieron mientras no había internet se cuentan todas juntas en un aviso, al volver.
+Con `DIRECCION=https://…` en `.env`, tocar un aviso de ntfy abre lo que pasó (igual pide el ingreso). Esa dirección pasa por el servidor de ntfy.
+
 ## Personas
 
-En Ajustes, "Personas" (`/personas`) se agrega a otra gente, con permiso para todo o para solo mirar. Lo que puede quien solo mira está en `MIRAR` y `MIRAR_MOTOR`, en `avisos/avisos.py`: una ruta que no figura ahí se le niega.
+En Ajustes, "Quiénes pueden entrar" (`/personas`) se agrega a otra gente, con permiso para todo o para solo mirar. Lo que puede quien solo mira está en `MIRAR` y `MIRAR_MOTOR`, en `avisos/avisos.py`: una ruta que no figura ahí se le niega.
 Si alguien con permiso para todo se queda afuera, `ingreso.py clave USUARIO` le hace una clave nueva, o crea un usuario nuevo con permiso para todo.
 
 ## Modos
@@ -108,7 +114,7 @@ Los casos (`/casos`, desde el Historial) juntan lo guardado de un mismo hecho, d
 No se reentrena ningún modelo: se guardan ejemplos marcados por personas en `avisos-datos/aprendido.db` y lo nuevo se compara con ellos (`avisos/aprender.py`; las páginas están en `ensenar.py`). Cada ejemplo vale solo para su cámara. Lo que el sistema descarta solo se guarda aparte y nunca pisa lo que contestó una persona.
 
 - **Si acertó:** en cada detección, o de a una en "Repaso" (`/repaso`), que empieza por las que avisaron y las más dudosas. Las falsas hacen que CLIP y RF-DETR pidan más seguridad ante algo casi igual, con tope: si uno de los dos está seguro de que es una persona, sigue siendo una persona. Los aciertos frenan a las falsas parecidas; si se contradicen, no cambia nada. En los sonidos, tres falsas de ladridos o de alarma piden más seguridad para avisar; con gritos, vidrios y explosiones no cambia nada.
-- **Cosas con nombre:** en un animal o una cosa, "Esto es…". Con tres ejemplos en esa cámara, lo muy parecido sale con ese nombre. A las personas las reconoce solo "Caras".
+- **Cosas con nombre:** en un animal o una cosa, "Esto es…". Con tres ejemplos en esa cámara, lo muy parecido sale con ese nombre. A las personas las reconoce solo "Caras conocidas".
 - **Estados de un lugar** (`/lugares`): por ejemplo, si un portón está abierto o cerrado. Hacen falta tres ejemplos de cada estado, y otros tres de noche. Un cambio cuenta si se repite en tres miradas seguidas, una cada 15 segundos. Ante la duda dice que no sabe, y no avisa. En las cámaras que giran contesta solo cuando están quietas en el mismo lugar donde se les enseñó.
 - Todo se ve, se corrige y se borra en "Lo que le enseñaste" (`/aprendido`) y en la página de cada lugar. `sudo docker exec ronda python /app/opinion.py medir` cuenta, con las fotos guardadas, qué cambia lo aprendido.
 
@@ -118,7 +124,7 @@ En Ajustes, "Lo que ve la IA" (`/avisos/ia`) muestra la cámara en vivo con los 
 
 ## Caras
 
-El reconocimiento de caras corre en la misma PC. Se prende en "Avisos y horarios" y las personas se cargan en "Caras" (`/avisos/caras`).
+El reconocimiento de caras corre en la misma PC. Se prende en "Avisos y horarios" y las personas se cargan en "Caras conocidas" (`/avisos/caras`).
 Cargar solo a quien dio permiso. Los recortes de caras sin nombre se borran a los 30 días.
 
 ## Agregar otra cámara
