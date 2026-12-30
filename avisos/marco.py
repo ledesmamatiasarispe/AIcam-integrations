@@ -6,13 +6,28 @@ MENU = (  # (dirección, nombre, dibujo): solo lo de todos los días; el resto v
     ("/historial", "Historial", '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>'),
     ("/grabaciones", "Grabaciones", '<circle cx="12" cy="12" r="8"/><path d="M10.5 9l4.5 3-4.5 3z"/>'),
     ("/ajustes", "Ajustes", '<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>'))
-GRUPOS_AJUSTES = (
-    ("Avisos", (("/avisos/", "Avisos y horarios", "Cuándo avisa al teléfono, y cuántos días se guarda el video."), ("/avisos/navegador", "Avisos en este aparato", "Recibir los avisos directo en el teléfono o la PC, sin otra aplicación."),
-                ("/avisos/zonas", "Lugares del piso", "Pintar qué partes son restringidas, públicas u otras, y cuándo puede haber gente."), ("/avisos/buscados", "Avisarme si aparece", "Un aviso cuando se vea algo que describas, a cualquier hora."))),
-    ("Cámaras", (("/avisos/rondas", "Cámaras que giran", "Adónde apunta cada una, o qué áreas recorre, y si cambió algo."), ("/avisos/ia", "Lo que ve la IA", "En vivo, todo lo que reconoce cada cámara."), ("/avisos/ignorado", "Movimiento que se ignora", "Pintadas de verde, las partes donde algo se mueve siempre, como un árbol, y ya no llaman la atención."), ("/telefono", "Usar este teléfono como cámara", "Dejar un teléfono fijo, mirando un lugar, como una cámara más."))),
-    ("Enseñarle", (("/repaso", "Repaso", "Contestar si acertó en lo que vio, de a una, para que aprenda."), ("/aprendido", "Lo que le enseñaste", "Las respuestas y los nombres que aprendió, para verlos o borrarlos."),
-                   ("/avisos/caras", "Caras conocidas", "Las personas que reconoce por el nombre."), ("/lugares", "Estados de un lugar", "Enseñarle a decir, por ejemplo, si un portón está abierto o cerrado."))),
-    ("Acceso", (("/cuenta", "Cuenta", "Cambiar la clave, cerrar la sesión y descargar la aplicación para Android."), ("/personas", "Quiénes pueden entrar", "Agregar o quitar gente, y qué puede hacer cada uno."))))
+GRUPOS_AJUSTES = (  # (dirección, nombre, qué se hace ahí, dibujo): cada uno es un botón
+    ("Avisos", (
+        ("/avisos/", "Avisos y horarios", "A qué horas avisa, por qué sonidos, y mandar una prueba", '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/>'),
+        ("/avisos/navegador", "Avisos en este aparato", "Prender o apagar los que llegan acá", '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 17h2"/>'),
+        ("/avisos/zonas", "Lugares del piso", "Pintar zonas restringidas o públicas, y elegir su alerta y su voz", '<path d="M12 21c4-4.5 6.5-7.5 6.5-11a6.5 6.5 0 0 0-13 0c0 3.5 2.5 6.5 6.5 11z"/><circle cx="12" cy="10" r="2"/>'),
+        ("/avisos/presencia", "Modo casa automático", "Que cambie solo cuando llegás o te vas", '<path d="M3 11l9-8 9 8M5 9.5V20h14V9.5M9.5 20v-6h5v6"/>'),
+        ("/avisos/buscados", "Avisarme si aparece", "Algo que describas, como un auto rojo", '<circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/>'))),
+    ("Cámaras", (
+        ("/avisos/grabacion", "Grabación y detección", "Cuántos días se guarda el video, y qué se reconoce", '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3"/>'),
+        ("/avisos/rondas", "Cámaras que giran", "Adónde apuntan, qué áreas recorren y su imagen 360", '<path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v4h-4"/><circle cx="12" cy="12" r="2"/>'),
+        ("/avisos/ia", "Lo que ve la IA", "En vivo, lo que reconoce cada cámara", '<path d="M2 12c3-5 6-7 10-7s7 2 10 7c-3 5-6 7-10 7s-7-2-10-7z"/><circle cx="12" cy="12" r="3"/>'),
+        ("/avisos/ignorado", "Movimiento que se ignora", "Qué partes ignora cada cámara, y prenderlo o apagarlo", '<path d="M12 21v-9M12 3l6 8H6zM12 8l7 9H5z"/>'),
+        ("/telefono", "Usar este teléfono como cámara", "Dejarlo fijo, para que grabe y avise", '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M8 6l1.5-2h5L16 6"/><circle cx="12" cy="12.5" r="3.5"/>'))),
+    ("Enseñarle a la IA", (
+        ("/repaso", "Repaso", "Contestar si acertó en lo que vio u oyó", '<path d="M4 12l5 5L20 6"/>'),
+        ("/aprendido", "Lo que le enseñaste", "Tus respuestas y las cosas con nombre, para corregirlas", '<path d="M12 6c-2-2-5-2-8-2v14c3 0 6 0 8 2 2-2 5-2 8-2V4c-3 0-6 0-8 2zM12 6v14"/>'),
+        ("/avisos/caras", "Caras conocidas", "Cargar personas, y ponerles nombre a las caras vistas", '<circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01M8.5 14.5c2 2 5 2 7 0"/>'),
+        ("/lugares", "Estados de un lugar", "Que diga si un portón está abierto o cerrado", '<path d="M5 21V3h11v18M3 21h18M12.5 12h.01"/>'))),
+    ("Acceso y copias", (
+        ("/avisos/perfil", "Copias de la configuración", "Las guarda cada teléfono, para restaurarlas", '<path d="M8 8V4h12v12h-4"/><rect x="4" y="8" width="12" height="12" rx="2"/>'),
+        ("/cuenta", "Cuenta", "Cambiar la clave, cerrar sesiones y bajar la aplicación", '<circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/>'),
+        ("/personas", "Quiénes pueden entrar", "Agregar o quitar gente, y sus permisos", '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 19c.7-3.5 3-5 6.5-5s5.8 1.5 6.5 5M16 5a3.5 3.5 0 0 1 0 6.500M18 14.500c2 .7 3 2.2 3.5 4.5"/>'))))
 AJUSTES = tuple(x for _, xs in GRUPOS_AJUSTES for x in xs)
 
 
@@ -42,7 +57,8 @@ def marco(titulo, contenido, aca="", ingreso=True, h1="", volver=None):
 
 
 def ajustes(q):
-    return marco("Ajustes", "".join(f'<section class="tarjeta"><h2>{g}</h2><ul class="indice">' + "".join(f'<li><a href="{r}"><strong>{t}</strong><span>{d}</span></a></li>' for r, t, d in xs) + "</ul></section>" for g, xs in GRUPOS_AJUSTES), "/ajustes")
+    boton = lambda r, t, d, dibujo: f'<li><a href="{r}"><svg viewBox="0 0 24 24" aria-hidden="true">{dibujo}</svg><strong>{t}</strong> <span>{d}</span></a></li>'
+    return marco("Ajustes", "".join(f'<section class="tarjeta"><h2>{g}</h2><ul class="tablero">{"".join(boton(*x) for x in xs)}</ul></section>' for g, xs in GRUPOS_AJUSTES), "/ajustes")
 
 
 def cartel(titulo, texto, boton="", ingreso=True):

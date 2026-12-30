@@ -36,10 +36,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
 
-private fun Context.ajustes() = getSharedPreferences("ajustes", Context.MODE_PRIVATE)
+internal fun Context.ajustes() = getSharedPreferences("ajustes", Context.MODE_PRIVATE)
 
 /** Con la misma sesión que las páginas. ruta: empieza con barra. */
-private fun abrir(ruta: String) = (URL(BuildConfig.SERVIDOR.trimEnd('/') + ruta).openConnection() as HttpURLConnection).apply {
+internal fun abrir(ruta: String) = (URL(BuildConfig.SERVIDOR.trimEnd('/') + ruta).openConnection() as HttpURLConnection).apply {
     instanceFollowRedirects = false; useCaches = false; connectTimeout = 15_000
     readTimeout = 75_000   // el servidor contesta cuando hay algo, o a los 55 segundos
     CookieManager.getInstance().getCookie(BuildConfig.SERVIDOR)?.let { setRequestProperty("Cookie", it) }
@@ -76,7 +76,8 @@ class AvisosService : Service() {
             contacto = SystemClock.elapsedRealtime()
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(redes)
             thread(name = "avisos") { escuchar() }
-        } else if (sinSesion || SystemClock.elapsedRealtime() - contacto > 120_000) cortar()
+        } else if (i?.action == "ya" || sinSesion || SystemClock.elapsedRealtime() - contacto > 120_000) cortar()
+        Casa.mirar(this) { cortar() }   // si llegó o se fue, se lo dice enseguida
         return START_STICKY
     }
 
@@ -84,6 +85,7 @@ class AvisosService : Service() {
 
     override fun onDestroy() {
         if (sigue) try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(redes) } catch (_: Exception) {}
+        Casa.parar(this)
         sigue = false; activo = false
         if (!prendidos(this)) getSystemService(AlarmManager::class.java).cancel(reloj())
         cortar()
@@ -102,6 +104,7 @@ class AvisosService : Service() {
             try {
                 val n = ajustes().getLong("aviso", -1)
                 c = abrir("/avisos/nuevos" + if (n >= 0) "?n=$n" else "")
+                Casa.dice(this)?.let { c.setRequestProperty("X-AIcam-Casa", it) }
                 conexion = c
                 val codigo = c.responseCode
                 despierto.acquire(20_000)
@@ -114,6 +117,7 @@ class AvisosService : Service() {
                         ajustes().edit().putLong("aviso", d.getLong("hasta")).commit()   // después de mostrarlos: mejor repetido que perdido
                         contesto()
                         espera = 2_000
+                        try { Copias.guardar(this, d.optString("perfil")) } catch (_: Exception) {}   // en la próxima vuelta se intenta de nuevo
                     }
                     401 -> {
                         contacto = SystemClock.elapsedRealtime()
@@ -205,6 +209,11 @@ class AvisosService : Service() {
 
         fun retomar(ctx: Context) {
             if (prendidos(ctx)) try { ctx.startForegroundService(Intent(ctx, AvisosService::class.java)) } catch (_: Exception) {}   // desde atrás Android a veces no deja
+        }
+
+        /** Cambió algo que la PC tiene que saber ya. */
+        fun actualizar(ctx: Context) {
+            if (prendidos(ctx)) try { ctx.startForegroundService(Intent(ctx, AvisosService::class.java).setAction("ya")) } catch (_: Exception) {}
         }
 
         fun ira(ctx: Context, ir: String): PendingIntent = PendingIntent.getActivity(ctx, 0,

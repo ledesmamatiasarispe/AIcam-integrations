@@ -132,6 +132,22 @@ video-vivo { display: block }
 .indice strong { font-size: 1.1875rem }
 .indice span { color: hsl(var(--primary-variant)) }
 .indice a:hover strong { text-decoration: underline }
+/* el menú de Ajustes: un tablero de botones, con el que más se usa destacado */
+.tablero { display: grid; gap: .625rem; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.tablero li { display: grid }
+.tablero a { display: grid; grid-template-rows: auto auto 1fr; gap: .25rem; min-height: 8.5rem; padding: 1rem; border-radius: .875rem; background: hsl(var(--secondary)); text-decoration: none; transition: background-color .15s, transform .1s }
+.tablero svg { width: 2rem; height: 2rem; margin-bottom: .5rem; color: hsl(var(--selected)) }
+.tablero strong { font-size: 1.125rem; font-weight: 700; line-height: 1.2; text-wrap: balance }
+.tablero span { font-size: .9375rem; line-height: 1.35; color: hsl(var(--primary-variant)) }
+.tablero a:hover { background: hsl(var(--secondary-highlight)) }
+.tablero a:active { transform: scale(.98) }
+.tarjeta:first-of-type .tablero li:first-child a { background: hsl(var(--selected)); color: hsl(var(--selected-foreground)) }
+.tarjeta:first-of-type .tablero li:first-child :is(svg, span) { color: inherit }
+.tarjeta:first-of-type .tablero li:first-child a:hover { background: hsl(var(--selected) / .85) }
+.tablero li:last-child:nth-child(odd) { grid-column: 1 / -1 }
+@media (min-width: 60rem) { .tablero { grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .75rem } .tablero li:last-child:nth-child(odd) { grid-column: auto } }
+@media (prefers-reduced-motion: reduce) { .tablero a { transition: none } .tablero a:active { transform: none } }
+@media (forced-colors: active) { .tablero a { border: 1px solid } }
 .filtro { max-width: 44rem }
 .filtro summary { display: inline-flex; align-items: center; min-height: 3rem; padding: 0 1.25rem; border-radius: .5rem; background: hsl(var(--secondary)); font-weight: 650; cursor: pointer }
 .filtro summary::-webkit-details-marker { display: none }

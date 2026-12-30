@@ -19,8 +19,8 @@ android {
         applicationId = "com.matias.aicam"
         minSdk = 29
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.2"
+        versionCode = 7
+        versionName = "1.3"
         // La dirección de las cámaras no va al repositorio, que es público: vive al lado de la clave de firma
         buildConfigField("String", "SERVIDOR", "\"${firma.getProperty("direccion") ?: "https://camaras.invalid"}/\"")
     }

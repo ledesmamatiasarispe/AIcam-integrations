@@ -48,9 +48,9 @@ Todo el video 3 días, lo que tuvo movimiento fuera de lo habitual 7 días (un �
 ## Avisos fuera de horario
 
 `avisos/` manda un aviso al teléfono cuando hay una persona fuera del horario permitido.
-Los horarios, los días de grabación y la sensibilidad se cambian en Ajustes, "Avisos y horarios".
+Los horarios se cambian en Ajustes, "Avisos y horarios"; los días de grabación, la sensibilidad y qué se reconoce, en "Grabación y detección".
 Los avisos llegan a la aplicación propia para Android, directo desde la PC de las cámaras. También salen por [ntfy](https://ntfy.sh), que es opcional: hay que instalarla y suscribirse al canal que muestra esa página. Por ntfy.sh pasa solo el texto, sin imágenes.
-Pruebas: `python3 avisos/avisos.py probar`, igual con `motor.py`, `paginas.py`, `aprender.py`, `ensenar.py`, `ingreso.py`, `agregar.py`, `ronda.py`, `opinion.py`, `mirada.py`, `buscar.py`, `oido.py`, `vigia.py`, `pisos.py`, `dvrip.py` y `puente_onvif.py`; `entorno.py` y `panorama.py` sin nada más.
+Pruebas: `python3 avisos/avisos.py probar`, igual con `motor.py`, `paginas.py`, `aprender.py`, `ensenar.py`, `ingreso.py`, `agregar.py`, `ronda.py`, `opinion.py`, `mirada.py`, `buscar.py`, `oido.py`, `vigia.py`, `pisos.py`, `presencia.py`, `dvrip.py` y `puente_onvif.py`; `entorno.py` y `panorama.py` sin nada más.
 
 ## Lugares del piso
 
@@ -59,10 +59,13 @@ Cuenta dónde pisa la persona, tres miradas seguidas. Si ahí no puede haber gen
 
 En cada lugar se puede elegir además:
 
-- Avisar si alguien se queda más de un rato, de 30 segundos a 10 minutos. Vale a cualquier hora y en cualquier modo, también en los públicos.
+- Qué hace con «Estoy en casa» y con «Me voy»: avisar siempre, no avisar nada, o lo mismo que según los horarios. De entrada, los restringidos avisan siempre, los que tienen horario se callan en casa y avisan al salir, y en los públicos no cambia nada.
+- Avisar si alguien se queda más de un rato, de 30 segundos a 10 minutos. Vale a cualquier hora, también en los públicos.
 - Avisar si un auto o una moto se detiene más de un rato. Los que ya estaban estacionados no cuentan. Los camiones no se miran.
 - No avisar por caras conocidas. Los avisos de ese lugar esperan 10 segundos por si la cara se reconoce.
 - El nivel de alerta: silencioso, normal, fuerte, o con confirmación. Este último se repite cada minuto, hasta 15 veces, hasta que alguien toca Confirmar en la detección. Cada lugar tiene su propia pausa: el aviso de uno no calla el de otro, y confirmarlo la termina.
+
+- La advertencia por el parlante de la cámara, apagada en todos: «este lugar está siendo grabado» o «es propiedad privada». Suena cuando sale un aviso por una persona en ese lugar, en las cámaras que tienen parlante. Son `avisos/voz-*.ogg`.
 
 Si a alguien se lo deja de ver 8 segundos, la cuenta empieza de nuevo. En Estadísticas está cuántas personas se vieron en cada lugar por día.
 
@@ -102,6 +105,14 @@ Si alguien con permiso para todo se queda afuera, `ingreso.py clave USUARIO` le 
 ## Modos
 
 En la portada: según los horarios, "Estoy en casa" (no avisa, y a las 12 horas vuelve solo) y "Me voy" (avisa a cualquier hora). "Mostrar recuadros en lo que ve la IA" marca sobre cada foto lo que se detecta; cada aparato recuerda cómo quedó.
+
+### Modo casa automático
+
+En Ajustes, "Modo casa automático" (`/avisos/presencia`), apagado de entrada. Pasa a "Estoy en casa" cuando el teléfono de alguien está cerca **y** una cámara le reconoce la cara; las dos cosas, y la cara después de llegar. Cuando se fueron todos los que participan, pone "Me voy" o vuelve a los horarios. Cada uno lo configura en la aplicación, desde Cuenta: el lugar de la casa queda en el teléfono, y a la PC le llega solo si está cerca o lejos. Las cámaras que no son de la casa se marcan ahí y siguen siempre los horarios. Lo hace `avisos/presencia.py`.
+
+## Copias de la configuración
+
+Cada teléfono con los avisos prendidos y permiso para todo guarda las últimas 10 copias, y desde Ajustes, "Copias de la configuración", se puede restaurar una. No llevan claves, el canal de ntfy, caras, fotos ni videos. Lo de antes de restaurar queda en `avisos-datos/perfil-antes.json`.
 
 ## Sonidos
 
@@ -147,7 +158,7 @@ En Ajustes, "Lo que ve la IA" (`/avisos/ia`) muestra la cámara en vivo con los 
 
 ## Caras
 
-El reconocimiento de caras corre en la misma PC. Se prende en "Avisos y horarios" y las personas se cargan en "Caras conocidas" (`/avisos/caras`).
+El reconocimiento de caras corre en la misma PC. Se prende en "Grabación y detección" y las personas se cargan en "Caras conocidas" (`/avisos/caras`).
 Cargar solo a quien dio permiso. Los recortes de caras sin nombre se borran a los 30 días.
 No hace falta subir fotos: con ponerle nombre a una detección de persona ("¿Quién es?") o a una cara sin nombre se crea el perfil, y las otras caras sin nombre que se parecen mucho toman el mismo. Lo sumado solo no sirve para sumar más.
 

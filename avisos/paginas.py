@@ -14,7 +14,7 @@ QUE = {"person": "Persona", "car": "Auto", "dog": "Perro", "cat": "Gato", "bicyc
 UNO = {"person": "una persona", "car": "un auto", "dog": "un perro", "cat": "un gato", "bicycle": "una bicicleta", "motorcycle": "una moto", "bus": "un colectivo", "truck": "un camión", "bird": "un pájaro", "backpack": "una mochila", "handbag": "una cartera", "suitcase": "una valija"}
 DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 POR_PAGINA, RATO = 30, 300  # detecciones por página; segundos de cada pedazo de grabación
-MODOS = {"horario": ("Según los horarios", "Avisa si hay una persona fuera de los horarios que elegiste."), "casa": ("Estoy en casa", "Estás en casa: no avisa. Pasadas 12 horas vuelve solo a los horarios."),
+MODOS = {"horario": ("Según los horarios", "Avisa si hay una persona fuera de los horarios que elegiste."), "casa": ("Estoy en casa", "Estás en casa: no avisa, salvo en los lugares del piso que elegiste. Pasadas 12 horas vuelve solo a los horarios."),
          "afuera": ("Me voy", "No hay nadie: avisa a cualquier hora, hasta que lo cambies.")}
 PARTES = {"todo": ("Toda la imagen", 0, 1, 0, 1)} | {f"{v}{l}": (f"{tv} {tl}".strip().capitalize() or "En el centro", l / 3, (l + 1) / 3, v / 3, (v + 1) / 3)
                                                   for v, tv in enumerate(("arriba", "", "abajo")) for l, tl in enumerate(("a la izquierda", "", "a la derecha"))}
@@ -804,7 +804,7 @@ def pedido(ruta, q, uno):
 def cuenta(usuario, mensaje="", mal=False, app=False):
     """app: si se está mirando desde la aplicación."""
     bajar = "" if app else '<section class="tarjeta"><h2>Aplicación para Android</h2><p class="ayuda">Trae la interfaz adentro, así gasta menos datos, y se actualiza sola. La primera vez, Android pregunta si dejás instalar desde el navegador.</p><p><a class="boton segundo" href="/app/AIcam.apk" download>Descargar la aplicación</a></p></section>'
-    avisos = "" if manda() else '<section class="tarjeta"><h2>Avisos</h2><p><a class="boton segundo" href="/avisos/navegador">Avisos en este aparato</a></p></section>'  # quien solo mira no tiene Ajustes
+    avisos = "" if manda() else '<section class="tarjeta"><h2>Avisos</h2><p><a class="boton segundo" href="/avisos/navegador">Avisos en este aparato</a> <a class="boton segundo" href="/avisos/presencia/telefono">Modo casa automático en este teléfono</a></p></section>'  # quien solo mira no tiene Ajustes
     return marco("Cuenta", f"""<p role="status" class="mensaje{" mal" if mal else ""}">{html.escape(mensaje)}</p>
 <section class="tarjeta"><h2>Sesión</h2><p>Ingresaste como {html.escape(usuario)}.</p><form method="post"><button name="accion" value="salir">Cerrar sesión</button>
 <button class="segundo" name="accion" value="salir-otras">Cerrar la sesión en los demás aparatos</button></form></section>
@@ -838,7 +838,7 @@ def personas(hay, yo, quitar="", mensaje="", mal=False, nombre="", clave=None):
 
 def telefono(q):
     """Adentro de la aplicación este enlace abre su propia pantalla: acá solo se llega con un navegador."""
-    return marco("Usar un teléfono como cámara", """<section class="tarjeta"><p>Un teléfono Android puede quedar fijo, mirando un lugar, como una cámara más: graba, reconoce y avisa.</p>
+    return marco("Usar este teléfono como cámara", """<section class="tarjeta"><p>Un teléfono Android puede quedar fijo, mirando un lugar, como una cámara más: graba, reconoce y avisa.</p>
 <p>Se hace desde la aplicación AIcam, en el teléfono que va a ser la cámara: Ajustes, Usar este teléfono como cámara.</p><p><a class="boton" href="/cuenta">Descargar la aplicación, en Cuenta</a></p></section>""", "/telefono")
 
 

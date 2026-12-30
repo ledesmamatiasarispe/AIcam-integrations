@@ -2,7 +2,7 @@
 import { $, crear, decir, pedir } from "/avisos/areas.js";
 const ruta = "/avisos/zonas", W = $("capa").width, H = $("capa").height, LETRAS = "ABCDEFGHIJKL", DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
 const ZONAS = [["arriba a la izquierda", "arriba en el centro", "arriba a la derecha"], ["a la izquierda", "en el centro", "a la derecha"], ["abajo a la izquierda", "abajo en el centro", "abajo a la derecha"]];
-let celdas = Array(W * H).fill("."), lugares = [], colores = {}, reglas = {}, demoras = {}, niveles = {}, elegido = "A", pasos = [], sinGuardar = false, gente = [], vista = "", pedido = 0, giro = 0; // giro: cuántas columnas se corrió la imagen del entorno. Acá todo está como se ve; se deshace al guardar
+let celdas = Array(W * H).fill("."), lugares = [], colores = {}, reglas = {}, demoras = {}, niveles = {}, voces = {}, modos = {}, porRegla = {}, elegido = "A", pasos = [], sinGuardar = false, gente = [], vista = "", pedido = 0, giro = 0; // giro: cuántas columnas se corrió la imagen del entorno. Acá todo está como se ve; se deshace al guardar
 const de = (id) => lugares.find((p) => p.id === id), entre = (v) => Math.min(Math.max(v, 0), 1), n100 = (x) => Math.round(x * 100);
 const rodar = (a, n) => a.map((_, k) => a[Math.floor(k / W) * W + (k % W + n + W) % W]), visto = (x) => (entre(x) - giro / W + 1) % 1;
 const en = (x, y) => Math.min(Math.floor(y * H), H - 1) * W + Math.min(Math.floor(x * W), W - 1);
@@ -135,7 +135,8 @@ function listar() {
     const horario = crear("div", "horario");
     const verHorario = () => { horario.hidden = p.regla !== "horario" };
     grupo.append(campo("Nombre", entrada("text", p.nombre, { maxLength: 40 }), "nombre", () => { titulo.textContent = p.nombre }), campo("Color", lista(Object.keys(colores).map((c) => [c, c]), p.color), "color"),
-      campo("Cuándo puede haber gente", lista(Object.entries(reglas), p.regla), "regla", verHorario));
+      campo("Cuándo puede haber gente", lista(Object.entries(reglas), p.regla), "regla", () => { verHorario(); Object.assign(p, porRegla[p.regla]); enCasa.value = p.casa; enAfuera.value = p.afuera }));
+    const enCasa = lista(Object.entries(modos), p.casa), enAfuera = lista(Object.entries(modos), p.afuera);
     const casilla = (texto, de, clave) => {
       const l = crear("label", "llave"), e = Object.assign(document.createElement("input"), { type: "checkbox", checked: de[clave] });
       e.onchange = () => { de[clave] = e.checked; sinGuardar = true };
@@ -147,14 +148,14 @@ function listar() {
     const b = crear("button", "segundo", "Quitar");
     b.append(crear("span", "oculto", ` ${p.nombre}`));
     b.onclick = () => { lugares = lugares.filter((q) => q !== p); pasos = []; celdas = celdas.map((c) => c === p.id ? "." : c); sinGuardar = true; paleta(); listar(); mostrar(); decir(`Quité ${p.nombre}. Al guardar se despinta en todas las cámaras.`); $("agregar").focus() };
-    grupo.append(horario, campo("Avisar si alguien se queda más de", lista(Object.entries(demoras), String(p.demora)), "demora"), campo("Avisar si un auto o una moto se detiene más de", lista(Object.entries(demoras), String(p.autos)), "autos"),
-      casilla("No avisar por caras conocidas", p, "conocidos"), campo("Nivel de alerta", lista(Object.entries(niveles), p.nivel), "nivel"), b); li.append(grupo);
+    grupo.append(horario, campo("Con el modo «Estoy en casa»", enCasa, "casa"), campo("Con el modo «Me voy»", enAfuera, "afuera"), campo("Avisar si alguien se queda más de", lista(Object.entries(demoras), String(p.demora)), "demora"), campo("Avisar si un auto o una moto se detiene más de", lista(Object.entries(demoras), String(p.autos)), "autos"),
+      casilla("No avisar por caras conocidas", p, "conocidos"), campo("Nivel de alerta", lista(Object.entries(niveles), p.nivel), "nivel"), campo("Advertencia por el parlante", lista(Object.entries(voces), p.voz), "voz"), b); li.append(grupo);
     return li;
   }));
 }
 $("agregar").onclick = () => {
   const id = [...LETRAS].find((l) => !de(l)), usados = lugares.map((p) => p.color);
-  lugares.push({ id, nombre: `Lugar ${lugares.length + 1}`, color: Object.keys(colores).find((c) => !usados.includes(c)) || "azul", regla: "horario", dias: Array(7).fill(true), desde: "08:00", hasta: "20:00", demora: 0, autos: 0, conocidos: false, nivel: "fuerte" });
+  lugares.push({ id, nombre: `Lugar ${lugares.length + 1}`, color: Object.keys(colores).find((c) => !usados.includes(c)) || "azul", regla: "horario", dias: Array(7).fill(true), desde: "08:00", hasta: "20:00", demora: 0, autos: 0, conocidos: false, nivel: "fuerte", voz: "", ...porRegla.horario });
   elegido = id; sinGuardar = true; paleta(); listar();
   decir("Agregué un lugar, y quedó elegido para pintar. Ponele nombre.");
   const e = $("lugares").lastElementChild.querySelector("input");
@@ -171,7 +172,7 @@ async function cargar(todo = false) {
   if (camara !== $("camara").value || este !== pedido || !todo && vista !== camara) return;
   gente = d.gente;
   if (!todo) return decirGente();
-  ({ lugares, colores, reglas, demoras, niveles } = d);
+  ({ lugares, colores, reglas, demoras, niveles, voces, modos, porRegla } = d);
   giro = d.gira ? (Number(localStorage.getItem(`giro-${camara}`) ?? Math.round((d.casa - .5) * W)) + W) % W : 0; // de entrada, en el centro queda adonde apunta la cámara
   celdas = rodar([...d.pintura.replace(/(.)(\d+)/g, (_, c, n) => c.repeat(n))], giro);
   pasos = []; sinGuardar = false; vista = camara;

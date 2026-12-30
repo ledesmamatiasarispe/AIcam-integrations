@@ -200,6 +200,8 @@ class MainActivity : ComponentActivity() {
             if (!u.toString().startsWith(SERVIDOR)) return true   // nada de afuera se abre acá adentro
             if (u.path == "/telefono") { startActivity(Intent(this@MainActivity, CamaraActivity::class.java)); return true }
             if (u.path == "/avisos/navegador") { startActivity(Intent(this@MainActivity, AvisosActivity::class.java)); return true }
+            if (u.path == "/avisos/presencia/telefono") { startActivity(Intent(this@MainActivity, CasaActivity::class.java)); return true }
+            if (u.path == "/avisos/perfil") { startActivity(Intent(this@MainActivity, CopiasActivity::class.java)); return true }
             if (u.path == "/casos/bajar" || u.path == "/clip" && u.getQueryParameter("bajar") != null) { bajar(u); return true }
             return false
         }

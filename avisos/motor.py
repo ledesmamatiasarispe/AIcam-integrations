@@ -12,8 +12,8 @@ import camaras, mirada, oido, pisos, ronda
 DATOS, GRABACIONES = "/datos/motor", "/grabaciones"
 CADA = 5  # cuadros por segundo que se miran
 QUE = {0: "person", 1: "bicycle", 2: "car", 3: "motorcycle", 15: "cat", 16: "dog", 5: "bus", 7: "truck", 14: "bird", 24: "backpack", 26: "handbag", 28: "suitcase"}  # número en el modelo: nombre en el historial
-OTROS, CONFIRMA_OTROS = {"bus", "truck", "bird", "backpack", "handbag", "suitcase"}, .8  # solo si se prenden en Avisos y horarios. Con estos se equivoca más: se registran solo si aparecen o se mueven, y nunca avisan
-AJUSTES = {"todo": 3, "movimiento": 7, "personas": 30, "sensibilidad": 30, "caras": 1, "sonidos": 1, "otros": 0}  # días que se guarda cada cosa, y lo que se elige en Avisos y horarios
+OTROS, CONFIRMA_OTROS = {"bus", "truck", "bird", "backpack", "handbag", "suitcase"}, .8  # solo si se prenden en Grabación y detección. Con estos se equivoca más: se registran solo si aparecen o se mueven, y nunca avisan
+AJUSTES = {"todo": 3, "movimiento": 7, "personas": 30, "sensibilidad": 30, "caras": 1, "sonidos": 1, "otros": 0}  # días que se guarda cada cosa, y lo que se elige en Grabación y detección
 MINIMO, CONFIRMA, SEVA, QUIETO, GIRO, CALLADA = .5, .7, 8, 10, .35, 45  # seguridad para mirar y para registrar; segundos sin verlo y sin moverse; parte de la imagen que cambia si gira la cámara; segundos sin terminar un tramo para dar por trabada la grabación
 RELOJ = "-use_wallclock_as_timestamps 1"  # la hora la pone esta PC: hay cámaras que cambian la suya de golpe, y la grabación quedaba esperando para siempre
 ENTERA = 8  # cada cuántos segundos la segunda mirada ve la imagen entera de cada cámara. Tarda cerca de uno por imagen: con cuatro cámaras ocupa media placa
