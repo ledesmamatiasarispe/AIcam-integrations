@@ -96,19 +96,13 @@ def lugares(q):
 <div class="fila"><label for="nombre">Nombre, por ejemplo: portón</label><input type="text" id="nombre" name="nombre" maxlength="40" autocomplete="off" required></div>
 <div class="fila"><label for="estados">Estados, separados con comas. Por ejemplo: abierto, cerrado</label><input type="text" id="estados" name="estados" maxlength="200" autocomplete="off" required></div>
 <div class="fila"><label for="camara">Cámara</label><select id="camara" name="camara">{opciones(paginas.titulos().items(), "")}</select></div>
-<div class="fila"><label for="parte">Parte de la imagen. Cuanto más justa, mejor</label><select id="parte" name="parte" required>{opciones([("", "Elegí una"), *((k, v[0]) for k, v in partes(fijas).items()), ("area", "Un área que dibujo o escribo")], "")}</select></div>
+<div class="fila"><label for="parte">Parte de la imagen. Cuanto más justa, mejor</label><select id="parte" name="parte" required>{opciones([("", "Elegí una"), *((k, v[0]) for k, v in paginas.las_partes(fijas).items()), ("area", "Un área que dibujo o escribo")], "")}</select></div>
 <fieldset id="marcar"><legend>Área</legend><p class="ayuda">Arrastrá sobre la imagen de una esquina a la otra. También se puede escribir con números de 0 a 100: a lo ancho, de izquierda a derecha; en altura, de arriba hacia abajo.</p>
 <div class="lienzo dibujando" id="lienzo"><img id="imagen" alt="Imagen de la cámara, para marcar el área" width="1280" height="720"></div><p role="status" id="marcada" data-falta="Falta tocar Crear el lugar."></p>
 <div class="renglon">{"".join(numero(k, t) for k, t in zip(paginas.LADOS, ("Izquierda", "Derecha", "Arriba", "Abajo")))}</div></fieldset>
 <button name="accion" value="crear">Crear el lugar</button></form><script type="module" src="/avisos/movimiento.js"></script>"""
     return marco("Estados de un lugar", f"""<p role="status" class="mensaje">{"Borrado, con todos sus ejemplos." if q.get("hecho") == "borrar" else ""}</p><p class="ayuda">Dice cómo está un lugar que alguien le enseñó, por ejemplo si un portón está abierto o cerrado. Es una ayuda y puede equivocarse. Cuando no está seguro, dice que no sabe.</p>
 {f'<ul class="indice">{lista}</ul>' if lista else '<p class="vacio">Todavía no hay ninguno.</p>'}{nuevo}""", "/lugares" if manda() else "/")
-
-
-def partes(fijas):
-    """Las partes con palabras, y las zonas ya marcadas en las cámaras que no giran: {clave: (texto, izquierda, derecha, arriba, abajo)}."""
-    zonas = ronda.leer_json("/datos/zonas.json", {})
-    return {**paginas.PARTES, **{f"{n}:{i}": (f"Zona {z['nombre']}, de {titulo}", *(z[k] for k in ("desde", "hasta", "arriba", "abajo"))) for n, titulo in fijas.items() for i, z in enumerate(zonas.get(n, []))}}
 
 
 def el_lugar(q):
@@ -177,7 +171,7 @@ def crear(uno):
     fijas = {n: c["titulo"] for n, c in camaras.items() if not c["mueve"]}
     if ":" in parte:
         camara = parte.split(":")[0]
-    area = paginas.un_area({k: uno(k) for k in paginas.LADOS}) if parte == "area" else list(partes(fijas)[parte][1:]) if parte in partes(fijas) else None
+    area = paginas.un_area({k: uno(k) for k in paginas.LADOS}) if parte == "area" else list(paginas.las_partes(fijas)[parte][1:]) if parte in paginas.las_partes(fijas) else None
     for falta, texto in ((not nombre, "Falta el nombre."), (camara not in camaras, "No existe esa cámara."), (not 2 <= len(estados) <= 6, "Hacen falta entre dos y seis estados distintos, separados con comas."),
                          (not area, "Falta elegir la parte de la imagen, o completar los cuatro números del área."), (len(aprender.hacer("SELECT id FROM lugares")) >= aprender.LUGARES, f"Hay {aprender.LUGARES} lugares, que es el máximo. Borrá alguno.")):
         if falta:

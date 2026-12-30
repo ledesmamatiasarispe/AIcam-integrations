@@ -59,12 +59,12 @@ def exigencias(gris, va):
     return mover(LIMITE_NOCHE if gris else LIMITE, *CLIP), mover(VISTA, *PLACA)
 
 
-def en_la_foto(foto, caja):
-    """Cuánto cree la placa que hay una persona en ese lugar, mirando la foto entera. None si no se sabe: no contesta, o es algo chico y no lo vio."""
+def en_la_foto(foto, caja, buscadas=("person",)):
+    """Cuánto cree la placa que hay una persona, o lo que se busque, en ese lugar, mirando la foto entera. None si no se sabe: no contesta, o es algo chico y no lo vio."""
     if (r := mirada.mirar(foto)) is None:
         return None
     parte = lambda a, b: max(min(a[2], b[2]) - max(a[0], b[0]), 0) * max(min(a[3], b[3]) - max(a[1], b[1]), 0) / max((a[2] - a[0]) * (a[3] - a[1]), 1e-9)
-    cree = max((s for q, s, k in r if q == "person" and max(parte(k, caja), parte(caja, k)) > .6), default=0)
+    cree = max((s for q, s, k in r if q in buscadas and max(parte(k, caja), parte(caja, k)) > .6), default=0)
     return cree if cree >= NADIE or (caja[2] - caja[0]) * (caja[3] - caja[1]) > GRANDE else None
 
 

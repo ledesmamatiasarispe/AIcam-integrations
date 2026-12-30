@@ -35,6 +35,7 @@ Para actualizar: `git pull` y otra vez `./instalar.sh`.
 - `avisos/motor.py`: recibe las cámaras, detecta, reconoce caras, graba y guarda el historial.
 - `avisos/avisos.py`: la página web y los avisos. `ingreso.py` cuida la entrada; `marco.py` y `paginas.py` arman las páginas.
 - `avisos/ronda.py`: mueve las cámaras. En Avisos y horarios se elige si recorren, si quedan quietas y giran solo por una persona, o si no giran solas. El lugar donde quedan quietas está en `avisos-datos/ronda/<cámara>/casa.json`. `opinion.py`: revisa si lo detectado es de verdad una persona.
+- `avisos/dvrip.py`: mueve las cámaras Xiongmai (aplicación iCSee) que no hablan ONVIF, por el puerto 34567. En la aplicación, el usuario y la clave están en "Conexión NVR/PC". El video de esas también va por ahí.
 - `avisos/mirada.py`: segunda mirada con un modelo más grande (RF-DETR medium), en la placa de video. Lo baja solo la primera vez. Decide si una persona es de verdad mirando la imagen entera, busca animales donde hubo movimiento y cada 8 segundos recorre cada cámara buscando personas, se mueva algo o no. Si se cae, el resto sigue igual.
 - `avisos/buscar.py`: buscar escribiendo, en castellano (SigLIP 2, corre en el procesador y se baja solo la primera vez, unos 700 MB).
 - `.env`, `avisos-datos/` y `grabaciones/`: direcciones, claves, datos y videos de ese equipo. No se suben.
@@ -42,18 +43,28 @@ Para actualizar: `git pull` y otra vez `./instalar.sh`.
 
 ## Cuánto guarda
 
-Todo el video 3 días, lo que tuvo movimiento fuera de lo habitual 7 días (un árbol que se mueve seguido deja de contar solo; se recuerda un día desde la última vez, aunque se reinicie, y si lo podan se olvida; en Ajustes, "Movimiento que se ignora", se ve pintado de verde), y las personas y autos detectados 30 días.
+Todo el video 3 días, lo que tuvo movimiento fuera de lo habitual 7 días (un árbol que se mueve seguido deja de contar solo; se recuerda un día desde la última vez, aunque se reinicie, y si lo podan se olvida; en Ajustes, "Movimiento que se ignora", se ve pintado de verde y se puede apagar en cada cámara), y las personas y autos detectados 30 días.
 
 ## Avisos fuera de horario
 
 `avisos/` manda un aviso al teléfono cuando hay una persona fuera del horario permitido.
 Los horarios, los días de grabación y la sensibilidad se cambian en Ajustes, "Avisos y horarios".
-Los avisos llegan por la aplicación [ntfy](https://ntfy.sh): hay que instalarla y suscribirse al canal que muestra esa página. Por ntfy.sh pasa solo el texto, sin imágenes.
-Pruebas: `python3 avisos/avisos.py probar`, igual con `motor.py`, `paginas.py`, `aprender.py`, `ensenar.py`, `ingreso.py`, `agregar.py`, `ronda.py`, `opinion.py`, `mirada.py`, `buscar.py`, `oido.py`, `vigia.py` y `puente_onvif.py`; `entorno.py` y `panorama.py` sin nada más.
+Los avisos llegan a la aplicación propia para Android, directo desde la PC de las cámaras. También salen por [ntfy](https://ntfy.sh), que es opcional: hay que instalarla y suscribirse al canal que muestra esa página. Por ntfy.sh pasa solo el texto, sin imágenes.
+Pruebas: `python3 avisos/avisos.py probar`, igual con `motor.py`, `paginas.py`, `aprender.py`, `ensenar.py`, `ingreso.py`, `agregar.py`, `ronda.py`, `opinion.py`, `mirada.py`, `buscar.py`, `oido.py`, `vigia.py`, `pisos.py`, `dvrip.py` y `puente_onvif.py`; `entorno.py` y `panorama.py` sin nada más.
 
-## Zonas
+## Lugares del piso
 
-En Ajustes, "Zonas" (`/avisos/zonas`): en qué partes de la imagen una persona merece un aviso. En las cámaras que giran se marcan sobre la imagen del entorno. Si no se sabe hacia dónde mira la cámara, avisa igual.
+En Ajustes, "Lugares del piso" (`/avisos/zonas`), se pinta sobre la imagen qué es cada parte del piso: restringido, público o los lugares que se agreguen, con su color y con cuándo puede haber gente. También se puede hacer sin dibujar, con números o donde está parada una persona.
+Cuenta dónde pisa la persona, tres miradas seguidas. Si ahí no puede haber gente a esa hora y la segunda mirada confirma que es una persona, avisa. En lo que no está pintado vale el horario general. En las cámaras que giran se pinta sobre la imagen del entorno, que se puede girar para que quede en el centro lo que interesa. Si no se sabe hacia dónde mira la cámara, vale el horario general. Lo hace `avisos/pisos.py`.
+
+En cada lugar se puede elegir además:
+
+- Avisar si alguien se queda más de un rato, de 30 segundos a 10 minutos. Vale a cualquier hora y en cualquier modo, también en los públicos.
+- Avisar si un auto o una moto se detiene más de un rato. Los que ya estaban estacionados no cuentan. Los camiones no se miran.
+- No avisar por caras conocidas. Los avisos de ese lugar esperan 10 segundos por si la cara se reconoce.
+- El nivel de alerta: silencioso, normal, fuerte, o con confirmación. Este último se repite cada minuto, hasta 15 veces, hasta que alguien toca Confirmar en la detección. Cada lugar tiene su propia pausa: el aviso de uno no calla el de otro, y confirmarlo la termina.
+
+Si a alguien se lo deja de ver 8 segundos, la cuenta empieza de nuevo. En Estadísticas está cuántas personas se vieron en cada lugar por día.
 
 ## Cámara que deja de grabar
 
@@ -77,7 +88,7 @@ Con `DIRECCION=https://…` en `.env`, tocar un aviso de ntfy abre lo que pasó 
 
 ## Aplicación para Android
 
-Está en `android/`. Muestra las mismas páginas, con todo lo fijo (estilos, letra, dibujos y programas) adentro, y guarda las fotos de las detecciones viejas: del servidor baja solo lo que cambia. Se descarga desde Cuenta y se actualiza sola; las dos cosas piden haber ingresado. No recibe avisos: siguen llegando por ntfy.
+Está en `android/`. Muestra las mismas páginas, con todo lo fijo (estilos, letra, dibujos y programas) adentro, y guarda las fotos de las detecciones viejas: del servidor baja solo lo que cambia. Se descarga desde Cuenta y se actualiza sola; las dos cosas piden haber ingresado. Recibe los avisos con la aplicación cerrada (Ajustes, "Avisos en este aparato"): queda conectada a la PC, con una notificación fija, y muestra cada nivel con su propio sonido. Los que piden confirmación traen el botón. Si la PC no contesta por 5 minutos y el teléfono tiene internet, también avisa.
 
 Cada archivo fijo lleva su versión en la dirección (`?v=`, sale del contenido). Si la PC tiene uno más nuevo que la aplicación, se baja solo ese.
 
@@ -90,7 +101,7 @@ Si alguien con permiso para todo se queda afuera, `ingreso.py clave USUARIO` le 
 
 ## Modos
 
-En la portada: según los horarios, "Estoy en casa" (no avisa, y a las 12 horas vuelve solo) y "Me voy" (avisa a cualquier hora).
+En la portada: según los horarios, "Estoy en casa" (no avisa, y a las 12 horas vuelve solo) y "Me voy" (avisa a cualquier hora). "Mostrar recuadros en lo que ve la IA" marca sobre cada foto lo que se detecta; cada aparato recuerda cómo quedó.
 
 ## Sonidos
 

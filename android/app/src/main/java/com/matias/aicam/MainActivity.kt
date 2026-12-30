@@ -82,8 +82,30 @@ class MainActivity : ComponentActivity() {
                 if (error.visibility != View.VISIBLE && web.canGoBack()) web.goBack() else finish()
             }
         })
-        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) web.loadUrl(SERVIDOR)
+        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) web.loadUrl(adonde(intent))
         pedirPermisoActualizar()
+    }
+
+    /** La página que pide la notificación que se tocó. Siempre de nuestro servidor: solo se elige qué página. */
+    private fun adonde(i: Intent) = i.data?.takeIf { it.scheme == "aicam" }?.encodedSchemeSpecificPart?.takeIf { it.startsWith("/") }?.let { SERVIDOR.trimEnd('/') + it } ?: SERVIDOR
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.data != null) { mostrarError(false); web.loadUrl(adonde(intent)) }
+    }
+
+    private var ofreciendo = false
+    private fun ofrecerAvisos() {
+        val prefs = getSharedPreferences("ajustes", MODE_PRIVATE)
+        if (ofreciendo || isFinishing || prefs.getBoolean("avisosOfrecidos", false) || AvisosService.prendidos(this)) return
+        ofreciendo = true
+        val listo = { prefs.edit().putBoolean("avisosOfrecidos", true).apply() }
+        AlertDialog.Builder(this)
+            .setTitle("Avisos en este teléfono")
+            .setMessage("AIcam puede avisarte directo, sin otra aplicación. Android te va a pedir dos permisos: mostrar notificaciones, y seguir conectada aunque ahorre batería. Se cambia en Ajustes, Avisos en este aparato.")
+            .setPositiveButton("Prender los avisos") { _, _ -> listo(); startActivity(Intent(this, AvisosActivity::class.java).putExtra("prender", true)) }
+            .setNegativeButton("Ahora no") { _, _ -> listo() }
+            .show()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -95,6 +117,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         web.onResume()
         CamaraService.retomar(this)
+        AvisosService.retomar(this)
         if (!CamaraService.activo) Thread {   // actualizarse la cerraría, y desde atrás Android no deja prender la cámara
             val v = Updater.revisionRapida(this) ?: return@Thread
             if (!Updater.puedeInstalar(this) || CamaraService.activo) return@Thread
@@ -176,6 +199,7 @@ class MainActivity : ComponentActivity() {
             val u = r.url
             if (!u.toString().startsWith(SERVIDOR)) return true   // nada de afuera se abre acá adentro
             if (u.path == "/telefono") { startActivity(Intent(this@MainActivity, CamaraActivity::class.java)); return true }
+            if (u.path == "/avisos/navegador") { startActivity(Intent(this@MainActivity, AvisosActivity::class.java)); return true }
             if (u.path == "/casos/bajar" || u.path == "/clip" && u.getQueryParameter("bajar") != null) { bajar(u); return true }
             return false
         }
@@ -196,6 +220,10 @@ class MainActivity : ComponentActivity() {
 
         override fun onPageFinished(v: WebView, url: String) {
             if (Uri.parse(url).path == "/login") v.clearCache(true)   // se cerró la sesión: que no queden fotos guardadas
+            else if (error.visibility != View.VISIBLE && url.startsWith(SERVIDOR)) {
+                if (AvisosService.sinSesion) AvisosService.retomar(this@MainActivity)   // recién ingresó
+                ofrecerAvisos()
+            }
         }
     }
 

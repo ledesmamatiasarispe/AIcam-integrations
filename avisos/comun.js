@@ -3,13 +3,18 @@ export const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 export const visible = () => document.visibilityState === "visible";
 const NOMBRES = { person: ["persona", "personas"], "person-verified": ["persona", "personas"], car: ["auto", "autos"], dog: ["perro", "perros"], cat: ["gato", "gatos"], bicycle: ["bicicleta", "bicicletas"], motorcycle: ["moto", "motos"], bus: ["colectivo", "colectivos"], truck: ["camión", "camiones"], bird: ["pájaro", "pájaros"], backpack: ["mochila", "mochilas"], handbag: ["cartera", "carteras"], suitcase: ["valija", "valijas"] };
 
+const en = (o) => o.lugar ? ` en ${o.lugar}` : "";
+
+/** Cómo se llama algo que se ve, con el nombre de la persona si se la reconoció, y en qué lugar pintado del piso está. */
+export const nombrar = (o) => (o.nombre ? o.nombre.replaceAll("_", " ") : (NOMBRES[o.label] || [o.label])[0]) + en(o);
+
 /** Lo que ve una cámara ahora, en una frase. */
 export function frase(c) {
   if (!c.bien) return c.hora ? `Sin imagen desde las ${new Date(c.hora * 1000).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}.` : "Desconectada.";
   const cuenta = {};
-  for (const o of c.objetos) { const [uno, varios] = NOMBRES[o.label] || [o.label, o.label]; (cuenta[uno] ||= { n: 0, varios, quienes: [] }).n++; if (o.nombre) cuenta[uno].quienes.push(o.nombre.replaceAll("_", " ")) }
-  const partes = Object.entries(cuenta).map(([uno, { n, varios, quienes }]) => `${n} ${n > 1 ? varios : uno}${quienes.length ? ` (parece ${quienes.join(" y ")})` : ""}`);
-  return partes.length ? `Ahora ve ${partes.join(" y ")}.` : "Ahora no ve a nadie.";
+  for (const o of c.objetos) { const [uno, varios] = NOMBRES[o.label] || [o.label, o.label], c = cuenta[uno + en(o)] ||= { n: 0, uno, varios, donde: en(o), quienes: [] }; c.n++; if (o.nombre) c.quienes.push(o.nombre.replaceAll("_", " ")) }
+  const partes = Object.values(cuenta).map(({ n, uno, varios, donde, quienes }) => `${n} ${n > 1 ? varios : uno}${quienes.length ? ` (parece ${quienes.join(" y ")})` : ""}${donde}`);
+  return partes.length ? `Ahora ve ${partes.join(", ")}.` : "Ahora no ve a nadie.";
 }
 
 /** Cómo está la casa, en un título. */

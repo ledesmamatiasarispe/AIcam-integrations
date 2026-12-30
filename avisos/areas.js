@@ -1,5 +1,5 @@
-// Áreas sobre una imagen: se dibujan o se escriben con números. Lo usan Rondas y Zonas.
-// nombre: cómo se llama cada una ("Área"). un: "un área". tipos: [[valor, texto]] si además hay que elegir de qué tipo es. extra: otros recuadros para mostrar.
+// Áreas sobre una imagen: se dibujan o se escriben con números. Lo usa Cámaras que giran; zonas.js usa solo lo de arriba.
+// nombre: cómo se llama cada una ("Área"). un: "un área". extra: otros recuadros para mostrar.
 export const $ = (id) => document.getElementById(id);
 export const crear = (tipo, clase, texto = "") => { const e = document.createElement(tipo); e.className = clase; e.textContent = texto; return e };
 export const decir = (texto, mal = false) => { $("mensaje").textContent = texto; $("mensaje").classList.toggle("mal", mal) };
@@ -11,7 +11,7 @@ export const pedir = async (ruta, cuerpo) => {
 };
 const ubicar = (e, ...medidas) => ["left", "width", "top", "height"].forEach((k, i) => e.style[k] = `${medidas[i] * 100}%`);
 
-export function editor({ nombre, un, tipos, extra = () => [] }) {
+export function editor({ nombre, un, extra = () => [] }) {
   const s = { areas: [], sinGuardar: false, pintar, sumar: (...m) => { sumar(...m); enfocar() }, poner(areas) { s.areas = areas; s.sinGuardar = false; listar(); pintar() } };
   const la = un.startsWith("una") ? "la" : "el", cual = un.split(" ")[1];
 
@@ -36,11 +36,6 @@ export function editor({ nombre, un, tipos, extra = () => [] }) {
       const campo = (texto, e, alCambiar) => { const l = crear("label", "horas", texto); e.oninput = () => { alCambiar(e); cambiar() }; l.append(e); grupo.append(l) };
       const entrada = (tipo, valor, mas) => Object.assign(document.createElement("input"), { type: tipo, ...mas, value: valor });
       campo("Nombre", entrada("text", a.nombre, { maxLength: 40 }), (e) => a.nombre = e.value);
-      if (tipos) {
-        const e = document.createElement("select");
-        e.append(...tipos.map(([v, t]) => new Option(t, v, false, v === a.tipo)));
-        campo("Qué hacer", e, () => a.tipo = e.value);
-      }
       for (const [k, texto] of [["desde", "Izquierda"], ["hasta", "Derecha"], ["arriba", "Arriba"], ["abajo", "Abajo"]])
         campo(texto, entrada("number", Math.round(a[k] * 100), { min: 0, max: 100, step: 1 }), (e) => a[k] = e.value / 100);
       const b = crear("button", "segundo", `Quitar ${la} ${cual} ${i + 1}`);
@@ -50,7 +45,7 @@ export function editor({ nombre, un, tipos, extra = () => [] }) {
     }));
   }
   function sumar(desde, hasta, arriba, abajo) {
-    s.areas.push({ nombre: `${nombre} ${s.areas.length + 1}`, desde, hasta, arriba, abajo, ...(tipos && { tipo: tipos[0][0] }) });
+    s.areas.push({ nombre: `${nombre} ${s.areas.length + 1}`, desde, hasta, arriba, abajo });
     listar(); cambiar();
     const n = (x) => Math.round(x * 100);
     decir(`Agregué ${un}: a lo ancho de ${n(desde)} a ${n(hasta)}, en altura de ${n(arriba)} a ${n(abajo)}. Falta guardar.`);

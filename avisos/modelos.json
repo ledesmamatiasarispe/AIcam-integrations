@@ -12,6 +12,12 @@
   "base": -0.07, "vel": 209, "velv": 595, "lente": [1000, 0.25, -0.162, 30], "giro": 4.75,
   "habla": ["pcma", "dvrip://{usuario}:{clave}@{host}:34567?backchannel=1"]
  },
+ "IPC_GK7201V200_G6-WEQ_S38": {
+  "video": "dvrip://{usuario}:{clave}@{host}:34567?channel=0&subtype=0",
+  "video_fija": "dvrip://{usuario}:{clave}@{host}:34567?channel=1&subtype=0",
+  "dos_lentes": true, "dvrip": true, "ancho": 1280, "alto": 720, "ruta": "/dvrip", "demora": 1.5,
+  "habla": ["pcma", "dvrip://{usuario}:{clave}@{host}:34567?backchannel=1"]
+ },
  "CS-C6N-R101-1G2WF": {
   "video": "rtsp://{usuario}:{clave}@{host}:554/ch1/main",
   "ancho": 1280, "alto": 720, "ruta": "",

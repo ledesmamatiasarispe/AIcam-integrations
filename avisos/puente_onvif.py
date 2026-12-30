@@ -8,7 +8,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from xml.sax.saxutils import escape, quoteattr
 
-import camaras
+import camaras, dvrip
 
 SOAP = "http://www.w3.org/2003/05/soap-envelope"
 
@@ -53,6 +53,8 @@ class Puente(BaseHTTPRequestHandler):
             return self.send_error(400)
         if not self.headers.get("X-Ronda") and re.search("<(ContinuousMove|RelativeMove|AbsoluteMove|GotoPreset)", cuerpo):
             manual[self.server.server_port] = time.time()
+        if c["dvrip"]:
+            return self.por_dvrip(c, cuerpo)
         pedido = Request(f"http://{os.environ[c['host']]}:{c['onvif']}{self.path}", cuerpo.encode(),
                          {"Content-Type": "application/soap+xml; charset=utf-8"})
         try:
@@ -68,6 +70,22 @@ class Puente(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(texto)))
         self.end_headers()
         self.wfile.write(texto)
+
+    def por_dvrip(self, c, cuerpo):
+        """Para las que no hablan ONVIF: la misma orden, en su idioma."""
+        que = dvrip.traducir(cuerpo)
+        if not que:
+            return self.send_error(400)
+        try:
+            with dvrip.Sesion(os.environ[c["host"]], os.environ[c["usuario"]] if c.get("usuario") else "admin", os.environ[c["clave"]]) as s:
+                s.mover(*que)
+        except (OSError, ValueError):
+            return self.send_error(502)
+        b = f"<PresetToken>{que[1]}</PresetToken>".encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
 
     def log_message(self, *a):
         pass

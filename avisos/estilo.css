@@ -150,16 +150,25 @@ video-vivo { display: block }
 .entorno { overflow-x: auto; border-radius: .5rem; background: hsl(var(--secondary)) }
 .lienzo { position: relative; width: max-content; user-select: none; -webkit-user-select: none }
 .lienzo img { display: block; height: 24rem; max-width: none; pointer-events: none }
+.lienzo .copia { position: absolute; inset: 0 auto auto 0 }
+.lienzo:has(.copia) { overflow: hidden }
 .lienzo.dibujando { cursor: crosshair; touch-action: none }
+.lienzo.entera, .lienzo.entera img { width: 100%; height: auto }
+#capa { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; pointer-events: none }
+.rotulo { position: absolute; transform: translate(-50%, -50%); padding: 0 .4rem; border-radius: .25rem; font-weight: 700; white-space: nowrap; background: hsl(var(--background)); color: hsl(var(--foreground)); pointer-events: none }
+.muestra { display: inline-block; width: 1.25rem; height: 1.25rem; margin-right: .5rem; border-radius: .25rem; border: 2px solid hsl(var(--foreground)); vertical-align: middle }
+.horario { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem }
 .zona { position: absolute; box-sizing: border-box; border: 3px solid hsl(var(--selected)); background: hsl(var(--selected) / .3); pointer-events: none }
 .vista { cursor: grab; pointer-events: auto; touch-action: none; border-width: 4px }
 .zona span { position: absolute; top: .25rem; left: .25rem; max-width: calc(100% - .5rem); overflow: hidden; padding: 0 .4rem; border-radius: .25rem; font-weight: 600; background: hsl(var(--selected)); color: hsl(var(--selected-foreground)) }
 .parada { position: absolute; box-sizing: border-box; border: 2px dashed hsl(var(--foreground)); pointer-events: none }
-.cuadro { position: relative }
+.cuadro { display: block; position: relative }
 .recuadro { position: absolute; box-sizing: border-box; border: 3px solid hsl(var(--alerta)); box-shadow: 0 0 0 1px hsl(var(--alerta-foreground)); pointer-events: none }
 .recuadro span { position: absolute; bottom: 100%; left: -3px; padding: 0 .4rem; white-space: nowrap; font-size: .875rem; font-weight: 700; background: hsl(var(--alerta)); color: hsl(var(--alerta-foreground)) }
 .recuadro.derecha span { left: auto; right: -3px }
 .recuadro.bajo span { bottom: auto; top: 0; left: 0 }
+.camaras .cuadro { container-type: inline-size }
+.camaras .recuadro span { white-space: normal; width: max-content; max-width: 50cqi }
 .marca { position: absolute; box-sizing: border-box; border: 2px solid hsl(var(--selected)); pointer-events: none }
 .marca span { position: absolute; top: 0; left: 0; max-width: 100%; overflow: hidden; white-space: nowrap; padding: 0 .3rem; font-size: .75rem; font-weight: 600; background: hsl(var(--selected)); color: hsl(var(--selected-foreground)) }
 
@@ -199,7 +208,7 @@ video-vivo { display: block }
 .datos th:not(:first-child), .datos td { text-align: right; padding-right: 0 }
 
 /* buscar movimiento */
-#lienzo.dibujando { width: 100%; max-width: 60rem; margin: .5rem 0 }
+:not(.entorno) > #lienzo.dibujando { width: 100%; max-width: 60rem; margin: .5rem 0 }
 #marcar .lienzo img { width: 100%; height: auto }
 #marcar { border: 0; padding: 0; margin: 1rem 0 }
 #marcar legend { font-weight: 700; padding: 0 }

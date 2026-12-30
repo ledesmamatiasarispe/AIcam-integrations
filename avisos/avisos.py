@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-import aprender, buscar, ensenar, ingreso, navegador, oido, opinion, paginas, ronda
+import aprender, buscar, ensenar, ingreso, navegador, oido, opinion, paginas, pisos, ronda
 from marco import acceso, cartel, llave, manda, marco
 
 MOTOR = paginas.MOTOR
@@ -32,10 +32,10 @@ ESTATICOS = {f"/avisos/{n}": "text/css" if n.endswith("css") else "text/javascri
 FIJO = re.compile(r"""(?<=["(])(/avisos/[a-z]+\.(?:js|css|svg|woff2)|/video-rtc\.js)(?=[")])""")  # cada archivo fijo que se nombra en una página, en un estilo o en otro archivo
 APP = re.compile(r"/app/(version\.json|AIcam(?:-\d+)?\.apk)", re.ASCII)  # la aplicación de Android: la pone android/publicar.sh en /datos/app
 # Todo lo que puede quien tiene permiso «mirar». Lo que no está acá se le niega: una ruta nueva queda cerrada hasta que alguien la agregue.
-MIRAR = {"GET": {"/", "/camara", "/historial", "/historial/ver", "/buscar", "/grabaciones", "/guardados", "/casos", "/casos/ver", "/casos/bajar", "/estadisticas", "/movimiento", "/lugares", "/lugares/ver", "/cuenta", "/avisos/navegador", "/datos", "/clip", "/video-rtc.js", "/api/ws"},
+MIRAR = {"GET": {"/", "/camara", "/historial", "/historial/ver", "/buscar", "/grabaciones", "/guardados", "/casos", "/casos/ver", "/casos/bajar", "/estadisticas", "/movimiento", "/lugares", "/lugares/ver", "/cuenta", "/avisos/navegador", "/avisos/nuevos", "/datos", "/clip", "/video-rtc.js", "/api/ws"},
          "POST": {"/cuenta", "/avisos/navegador"}}
 MIRAR_MOTOR = re.compile(r"/api/(?:[\w-]+/latest\.jpg|events/[\d.]+-[0-9a-f]+/(?:thumbnail|snapshot)\.jpg|cambio/[\w-]+)", re.ASCII)  # solo GET; sin % ni barras de más, así el motor entiende lo mismo que acá
-AJUSTES, ZONAS = "/datos/ajustes.json", "/datos/zonas.json"  # los lee el motor
+AJUSTES = "/datos/ajustes.json"  # lo lee el motor
 CAIDAS, CAIDA, VUELTA = "/datos/caidas.json", 300, 120  # cómo está cada cámara; segundos seguidos sin grabar, y grabando de nuevo, para avisar
 TELEFONOS = "/datos/telefonos.json"  # {cámara: si alguien lo dejó prendido}: apagarlo a propósito no es una caída
 SIN_CAIDAS = {"camara4"}  # la del laboratorio: el dueño pidió que no avise nada
@@ -43,7 +43,9 @@ INICIAL = {
     "activo": True, "segundos": 3, "seguridad": 70, "pausa": 10,
     "dias": [{"abierto": d < 6, "desde": "07:00", "hasta": "13:00" if d == 5 else "18:00"} for d in range(7)],
 }
-DE_DATOS = ("/datos", "/clip", "/video-rtc.js", "/avisos/rondas/datos", "/avisos/rondas/imagen", "/avisos/ia/objetos", "/avisos/zonas/datos")  # contestan datos y no una página
+DE_DATOS = ("/datos", "/clip", "/video-rtc.js", "/avisos/rondas/datos", "/avisos/rondas/imagen", "/avisos/ia/objetos", "/avisos/zonas/datos", "/avisos/nuevos")  # contestan datos y no una página
+ESPERA, escuchando = 55, [0]  # segundos que la aplicación queda esperando un aviso en cada pedido; y la última vez que había alguna esperando
+INSISTE = 15  # cuántas veces se manda un aviso que nadie confirma
 candado = threading.Lock()
 estado = {"motor": None, "aviso": None, "error": ""}
 
@@ -93,16 +95,41 @@ def merece_aviso(c, e, ahora):
             and ((e.get("data") or {}).get("top_score") or 0) * 100 >= c["seguridad"])
 
 
-def mandar(c, titulo, texto, ir="/"):
-    """Por la aplicación ntfy y a los navegadores anotados. Falla solo si no llegó por ninguno de los dos."""
+def por_lugares(c, e, opiniones, piso, ahora):
+    """[(título, nivel, lugar)] de los avisos que tocan por los lugares pintados donde estuvo; vacío si ninguno. El nivel es el del lugar, por su orden en pisos.NIVELES. De personas, solo si la segunda mirada confirmó que lo es; sin confirmar, valen los avisos de siempre.
+    Un lugar con «Nunca» avisa en cualquier modo; los que tienen horario siguen el modo elegido en la portada, como el horario general. Quedarse mucho avisa siempre, también en los públicos."""
+    if not (e.get("zonas") and c["activo"] and avisa(e) and not e.get("descartada")):
+        return []
+    estuvo, tiempo, nivel = e.get("estuvo") or {}, lambda s: pisos.DEMORAS[s].lower(), lambda p: [*pisos.NIVELES].index(p["nivel"])
+    if e["label"] != "person":
+        return [(f"{'Moto detenida' if e['label'] == 'motorcycle' else 'Auto detenido'} más de {tiempo(p['autos'])} en {p['nombre']}", nivel(p), p["nombre"]) for p in piso["lugares"] if p["autos"] and estuvo.get(p["nombre"], 0) >= p["autos"]]
+    if not opiniones.get(e["id"], {}).get("persona"):
+        return []
+    t = datetime.fromtimestamp(e.get("end_time") or ahora)  # shortcut: si se queda hasta que se vence el horario de un lugar que ya dejó, avisa igual
+    dias = lambda p: [{"abierto": d, "desde": p["desde"], "hasta": p["hasta"]} for d in p["dias"]]
+    espera = e.get("sub_label") or not e.get("end_time") and ahora - e["start_time"] < 10  # a la cara hay que darle un rato para que se reconozca
+    van = [p for p in piso["lugares"] if p["nombre"] in e["zonas"] and not (p["conocidos"] and espera)]
+    sin = [p for p in van if p["regla"] == "nunca" or p["regla"] == "horario" and not en_horario({**c, "dias": dias(p)}, t)]
+    return [(f"Persona en {p['nombre']}", nivel(p), p["nombre"]) for p in sin] + [(f"Alguien se quedó más de {tiempo(p['demora'])} en {p['nombre']}", nivel(p), p["nombre"]) for p in van if p not in sin and p["demora"] and estuvo.get(p["nombre"], 0) >= p["demora"]]
+
+
+def mandar(c, titulo, texto, ir="/", nivel="fuerte"):
+    """A la aplicación AIcam, que lo busca en «mandados», por ntfy y a los navegadores anotados. nivel: uno de pisos.NIVELES. Falla solo si no llegó por ninguno."""
     # tocar el aviso abre la detección; esa página igual pide el ingreso
-    cuerpo, falla = json.dumps({"topic": c["canal"], "title": titulo, "message": texto, "priority": 5, **({"click": DIRECCION + ir} if DIRECCION else {})}).encode(), None
+    cuerpo, falla = json.dumps({"topic": c["canal"], "title": titulo, "message": texto, "priority": {"silencioso": 2, "normal": 3}.get(nivel, 5), **({"click": DIRECCION + ir} if DIRECCION else {})}).encode(), None
+    def anotar():
+        aprender.intentar("INSERT INTO mandados(hora, titulo, texto, ir, nivel) VALUES(?,?,?,?,?)", time.time(), titulo, texto, ir, nivel)
+        aprender.intentar("DELETE FROM mandados WHERE hora < ?", time.time() - 7 * 86400)
+    if oye := time.time() - escuchando[0] < 5:  # primero: ntfy puede tardar
+        anotar()
     try:
         urlopen(Request(NTFY, cuerpo, {"Content-Type": "application/json"}), timeout=15).close()
     except OSError as x:
         falla = x
-    if not navegador.mandar(titulo, texto, ir) and falla:
+    if not navegador.mandar(titulo, texto, ir, nivel=nivel) and falla and not oye:
         raise falla
+    if not oye:
+        anotar()
 
 
 def ver_en(e):
@@ -193,6 +220,7 @@ def cuidar_camaras(s, c, todas, ahora):
 
 
 def vigilar():
+    aprender.intentar("DELETE FROM sin_confirmar WHERE desde < ?", time.time() - 86400)  # y crea la tabla si falta
     avisados, ultimo = {i: time.time() for i, in aprender.hacer("SELECT id FROM avisados")}, {}  # id del evento -> hora; cámara -> hora del último aviso
     try:
         caidas = ronda.leer_json(CAIDAS, {})
@@ -209,8 +237,12 @@ def vigilar():
             if corte and (viejos := atrasados(c, eventos.values(), avisados, opiniones, desde + 120, ahora)):
                 mandar(c, "Mientras no se podía avisar", contar_atrasados(viejos), ver_en(viejos[0]) if len(viejos) == 1 else "/historial")
                 for e in viejos:
-                    avisados[e["id"]] = estado["aviso"] = ahora
+                    avisados[e["id"]] = avisados["piso", e["id"]] = estado["aviso"] = ahora
                     aprender.anotar_aviso(e["id"])
+            autos = {}
+            if any(p["autos"] for p in pisos.leer()["lugares"]):
+                autos = {e["id"]: e for e in pedir_eventos(labels="car,motorcycle", in_progress=1) + pedir_eventos(labels="car,motorcycle", after=desde)}
+            avisar_lugares_pintados(c, [*eventos.values(), *autos.values()], avisados, ultimo, opiniones, ahora)
             for e in eventos.values():
                 cam = e["camera"].removesuffix("_fija")  # los dos lentes de un mismo aparato avisan una sola vez
                 if e["id"] in avisados or ahora - ultimo.get(cam, 0) < c["pausa"] * 60 or not merece_aviso(c, e, ahora) or not opinion.avisar(e, opiniones, ahora):
@@ -229,7 +261,8 @@ def vigilar():
             avisar_lugares(c, avisados, ahora)
             if leer_buscados() and c["activo"]:
                 buscar_y_avisar(c, avisados, ultimo, opiniones, ahora)
-            avisados = {i: h for i, h in avisados.items() if ahora - h < 86400 or i in eventos}
+            insistir(c, ahora)
+            avisados = {i: h for i, h in avisados.items() if ahora - h < 86400 or i in eventos or i in autos}
             estado["error"] = ""
         except Exception as x:  # sin red o el motor reiniciando: se reintenta, el aviso no se pierde
             estado["error"] = str(x)
@@ -246,9 +279,66 @@ def vigilar():
         time.sleep(5)
 
 
+def hay_vehiculo(e):
+    """Si la segunda mirada también ve un auto o una moto ahí. Si no está, o es muy chico para saberlo, se le cree al motor."""
+    try:
+        cree = opinion.en_la_foto(opinion.pedir(f"/events/{e['id']}/snapshot.jpg"), e["caja"], ("car", "motorcycle")) if e.get("caja") else None
+    except HTTPError:  # ya no está la foto
+        cree = None
+    return cree is None or cree >= .2  # bajo: a una camioneta la segunda mirada la puede tomar por camión, y eso no lo cuenta
+
+
+def avisar_lugares_pintados(c, eventos, avisados, ultimo, opiniones, ahora):
+    """Aparte de los otros avisos: que ya haya salido uno por el horario general no tapa este."""
+    piso = pisos.leer()
+    while aprender.confirmados:
+        i = aprender.confirmados.pop()
+        for k in [k for k, h in ultimo.items() if isinstance(k, tuple) and len(k) == 3 and avisados.get((k[0], i, k[2])) == h]:  # solo si la pausa la empezó ese aviso
+            del ultimo[k]
+    for e in eventos:
+        cam, persona = e["camera"].removesuffix("_fija"), e["label"] == "person"
+        clave = "piso" if persona else "auto"  # aparte: un auto que llega no tiene que callar a quien se baja
+        if e["id"] in avisados and not persona or ("piso", e["id"]) in avisados:
+            continue
+        # cada lugar tiene su propia pausa: el aviso de uno no calla el de otro
+        dice = [x for x in por_lugares(c, e, opiniones, piso, ahora) if (clave, e["id"], x[2]) not in avisados and ahora - ultimo.get((clave, cam, x[2]), 0) >= c["pausa"] * 60]
+        if not dice:
+            continue
+        niveles = [*pisos.NIVELES]
+        n = max(k for _, k, _ in dice)
+        if not persona and not hay_vehiculo(e):
+            avisados[e["id"]] = ahora
+            continue
+        camino = f" Pasó por: {', después '.join(e['zonas'])}." if len(e["zonas"]) > 1 else ""
+        titulo, texto = ". ".join(t for t, *_ in dice), f"{quien(e) + '. ' if persona else ''}{titulo_de(cam)}.{camino} Apareció a las {datetime.fromtimestamp(e['start_time']):%H:%M}."
+        mandar(c, titulo, texto + " Abrí este aviso y confirmá que lo viste." * (niveles[n] == "confirmar"), ver_en(e), niveles[n])
+        if niveles[n] == "confirmar":
+            aprender.intentar("INSERT OR REPLACE INTO sin_confirmar VALUES(?,?,?,?,?,1)", e["id"], titulo, texto, ahora, ahora)
+        for _, _, lugar in dice:
+            avisados[clave, e["id"], lugar] = ultimo[clave, cam, lugar] = ahora
+        estado["aviso"] = ahora  # shortcut: si se reinicia con la persona ahí, avisa de nuevo
+        if persona and n >= niveles.index("fuerte"):  # los más suaves no reemplazan al del horario general
+            avisados[e["id"]] = ultimo[cam] = ahora
+        elif not persona:
+            avisados[e["id"]] = ahora
+        aprender.anotar_aviso(e["id"])
+
+
+def insistir(c, ahora):
+    """Repite cada minuto los avisos que piden confirmación. Para si alguien confirma, si se marca como falsa alarma, si se apagan los avisos o a las INSISTE veces."""
+    for p in aprender.hacer("SELECT * FROM sin_confirmar WHERE veces < ? AND ultimo <= ?", INSISTE, ahora - 60) if c["activo"] else []:
+        e = next(iter(pedir_eventos(id=p["id"], labels="all")), None)
+        if not e or e.get("descartada"):
+            aprender.hacer("DELETE FROM sin_confirmar WHERE id = ?", p["id"])
+            continue
+        mandar(c, f"Sin confirmar: {p['titulo']}", f"{p['texto']} Aviso {p['veces'] + 1} de {INSISTE}. Abrilo y confirmá que lo viste.", ver_en(p), "confirmar")
+        aprender.hacer("UPDATE sin_confirmar SET ultimo = ?, veces = veces + 1 WHERE id = ?", ahora, p["id"])
+
+
 def atrasados(c, eventos, avisados, opiniones, desde, ahora):
     """Las personas que se vieron mientras no se podía avisar (sin internet, o el motor sin contestar) y ya no están. Van juntas en un solo aviso."""
-    return sorted((e for e in eventos if e.get("end_time") and desde - 15 < e["end_time"] < ahora - 120 and e["id"] not in avisados and merece_aviso(c, e, ahora) and opinion.avisar(e, opiniones, ahora)), key=lambda e: e["start_time"])
+    piso = pisos.leer()
+    return sorted((e for e in eventos if e.get("end_time") and desde - 15 < e["end_time"] < ahora - 120 and e["id"] not in avisados and (merece_aviso(c, e, ahora) and opinion.avisar(e, opiniones, ahora) or por_lugares(c, e, opiniones, piso, ahora))), key=lambda e: e["start_time"])
 
 
 def contar_atrasados(es):
@@ -395,7 +485,7 @@ def pagina(c, mensaje="", mal=False):
 <section class="tarjeta" id="horarios"><h2>Horarios</h2><p class="ayuda">Fuera de estas horas llega un aviso. Si un día queda apagado, avisa todo el día. Si la hora de cierre es menor que la de apertura, termina al día siguiente.</p>
 {dias}<button name="accion" value="guardar">Guardar avisos y horarios</button></section></form>
 <section class="tarjeta" id="grabacion"><h2>Grabación y detección</h2><p class="ayuda">Los cambios se aplican enseguida, sin dejar de grabar. Si bajás los días, se borra el video más viejo.</p>{grabacion}</section>
-<section class="tarjeta" id="telefono"><h2>Teléfono</h2><p class="ayuda">Los avisos llegan a la aplicación ntfy, en este canal. No compartas el nombre: quien lo tenga puede leer los avisos.</p>
+<section class="tarjeta" id="telefono"><h2>Teléfono</h2><p>Los avisos llegan a la aplicación AIcam, en cada teléfono que los tenga prendidos en Ajustes, <a href="/avisos/navegador">Avisos en este aparato</a>.</p><p><strong>{"Ahora hay al menos un teléfono conectado, esperando avisos." if time.time() - escuchando[0] < 5 else "Ahora no hay ningún teléfono conectado: los avisos no llegan a la aplicación. Abrila en el teléfono y prendé los avisos."}</strong></p><p class="ayuda">También salen por la aplicación ntfy, en este canal: es opcional. No compartas el nombre: quien lo tenga puede leer los avisos.</p>
 <p><code>{html.escape(c["canal"])}</code></p><form method="post"><button class="segundo" name="accion" value="probar">Mandar un aviso de prueba</button></form></section>""", "/avisos/")
 
 
@@ -409,7 +499,7 @@ def pagina_navegador(usuario, mensaje=""):
 <form method="post" class="botones"><input type="hidden" name="id" value="{i}"><button class="segundo" name="accion" value="probar">Mandar una prueba<span class="oculto"> a {html.escape(n["aparato"])}</span></button><button class="segundo" name="accion" value="quitar">Quitar<span class="oculto"> {html.escape(n["aparato"])}</span></button></form></li>"""
                     for i, n in aparatos(usuario).items())
     return marco("Avisos en este aparato", f"""<p role="status" class="mensaje">{html.escape(mensaje)}</p>
-<p class="ayuda">Los mismos avisos que llegan por ntfy, pero directo del navegador y sin instalar nada. Al tocar el aviso se abre la detección. El texto viaja cifrado.</p>
+<p class="ayuda">Los mismos avisos que llegan a la aplicación AIcam, pero directo del navegador y sin instalar nada. Al tocar el aviso se abre la detección. El texto viaja cifrado.</p>
 <section class="tarjeta"><h2>Este aparato</h2><p role="status" id="aparato"></p><button id="prender" data-clave="{navegador.publica()}" hidden>Prender los avisos acá</button></section>
 <section class="tarjeta"><h2>Aparatos que reciben avisos</h2>{f'<ul class="lista">{lista}</ul>' if lista else '<p class="vacio">Todavía ninguno.</p>'}</section><script src="/avisos/navegador.js"></script>""", "/avisos/navegador")
 
@@ -443,15 +533,20 @@ def donde_ignora(d):
     return f"Ignora el {max(round(100 * d['total']), 1)} % de la imagen. " + "; ".join(f"{n}, {cuanto(p)}" for p, n in lugares).capitalize() + "."
 
 
-def pagina_ignorado():
-    lista = ""
+def pagina_ignorado(mensaje=""):
+    lista, atentas = "", leer_grabacion().get("atentas", [])
     for n, c in paginas.motor("estado")["camaras"].items():
-        if c.get("apagada"):
-            continue
-        titulo = html.escape(c["titulo"])
-        lista += f'<section class="tarjeta"><h2>{titulo}</h2>' + (f'<p>{donde_ignora(paginas.motor("ignorado/" + n))}</p><img class="video" src="/api/{n}/latest.jpg?ignorado=1&amp;h=720&amp;t={time.time():.0f}" alt="{titulo}, con lo que ignora pintado de verde" width="1280" height="720">' if c.get("bien") else '<p class="vacio">Sin imagen en este momento.</p>') + "</section>"
-    return marco("Movimiento que se ignora", f"""<p class="ayuda">En lo pintado de verde algo se mueve seguido, como un árbol, y ese movimiento ya no llama la atención. Lo aprende solo, y si deja de moverse lo olvida al día siguiente.</p>
-<p class="ayuda">A las personas las busca igual en toda la imagen, pero en lo verde no se acerca a mirar cuando algo se mueve: alguien muy lejos puede costarle más. En una cámara que gira se muestra lo de adonde apunta ahora.</p><p><a class="boton segundo" href="/avisos/ignorado">Actualizar</a></p>{lista}""", "/avisos/ignorado")
+        titulo, usa = html.escape(c["titulo"]), n not in atentas
+        if not usa:
+            ve = "<p>Atiende todo: cualquier movimiento le llama la atención.</p>"
+        elif c.get("bien"):
+            ve = f"""<p>{donde_ignora(paginas.motor("ignorado/" + n))}</p><img class="video" src="/api/{n}/latest.jpg?ignorado=1&amp;h=720&amp;t={time.time():.0f}" alt="{titulo}, con lo que ignora pintado de verde" width="1280" height="720">"""
+        else:
+            ve = '<p class="vacio">Sin imagen en este momento.</p>'
+        lista += f"""<section class="tarjeta"><h2>{titulo}</h2><form method="post" class="renglon"><input type="hidden" name="camara" value="{n}">{llave("usa-" + n, "usa", f"Ignorar el movimiento de siempre<span class='oculto'> en {titulo}</span>", usa)}<button class="segundo">Guardar<span class="oculto"> {titulo}</span></button></form>{ve}</section>"""
+    return marco("Movimiento que se ignora", f"""{f'<p role="status" class="mensaje">{html.escape(mensaje)}</p>' if mensaje else ""}<p class="ayuda">En lo pintado de verde algo se mueve seguido, como un árbol, y ese movimiento ya no llama la atención. Lo aprende solo, y si deja de moverse lo olvida al día siguiente.</p>
+<p class="ayuda">A las personas las busca igual en toda la imagen, pero en lo verde no se acerca a mirar cuando algo se mueve: alguien muy lejos puede costarle más. En una cámara que gira se muestra lo de adonde apunta ahora.</p>
+<p class="ayuda">Si lo apagás en una cámara, atiende todo lo que se mueva: con árboles y viento le da más trabajo a la PC y guarda más video.</p><p><a class="boton segundo" href="/avisos/ignorado">Actualizar</a></p>{lista}""", "/avisos/ignorado")
 
 
 def pagina_caras():
@@ -487,31 +582,39 @@ def pagina_rondas():
 <button class="segundo" id="agregar">Agregar un área</button> <button id="guardar">Guardar áreas</button></section><script type="module" src="/avisos/rondas.js"></script>""", "/avisos/rondas")
 
 
-TIPOS = ("solo", "nunca", "buscar")  # el último no cambia los avisos: es para Buscar movimiento
-
-
 def en_entorno(vista):
     """Si las zonas de esa vista van sobre la imagen del entorno, porque gira, y no sobre la de la cámara."""
     return vista in ronda.CAMARAS and bool(ronda.CAMARAS[vista]["ruta"])
 
 
 def pagina_zonas():
-    return marco("Zonas", f"""<p role="status" class="mensaje" id="mensaje"></p>
-<p class="ayuda">Sirven para elegir en qué partes de la imagen una persona merece un aviso. Lo demás se sigue grabando y queda en el Historial. Sin zonas, se avisa de cualquier parte.</p>
+    numero = lambda k, texto, v: f'<p><label for="{k}">{texto}</label><input type="number" id="{k}" min="0" max="100" value="{v}"></p>'
+    return marco("Lugares del piso", f"""<p role="status" class="mensaje" id="mensaje"></p>
+<p class="ayuda">Pintá sobre la imagen qué es cada parte del piso. Cuenta el lugar donde la persona pisa. Si pisa donde no puede haber gente y la segunda mirada confirma que es una persona, llega un aviso al teléfono. En lo que queda sin pintar vale el horario general de Avisos y horarios.</p>
 <section class="tarjeta"><div class="fila"><label for="camara">Cámara</label><select id="camara">{paginas.opciones(paginas.titulos().items(), "")}</select></div>
-<p class="ayuda" id="dos" hidden>Esta cámara tiene dos vistas y cada una avisa por su cuenta: marcá las zonas en las dos.</p></section>
-<section class="tarjeta"><h2>Zonas</h2><p id="vacio">Todavía no hay ninguna.</p><ul class="lista" id="areas"></ul>
-<p role="status" id="gente"></p>
-<p class="botones"><button class="segundo" id="aca" disabled>Agregar una zona donde está la persona</button><button class="segundo" id="agregar">Agregar una zona</button><button id="guardar">Guardar zonas</button></p>
-<p class="ayuda">Los números van de 0 a 100: a lo ancho, de izquierda a derecha; en altura, de arriba hacia abajo. Cuenta el lugar donde la persona pisa.</p></section>
-<section class="tarjeta"><h2>Imagen</h2><p id="sin" hidden>Esta cámara gira y todavía no tiene su imagen del entorno. Se saca en <a href="/avisos/rondas">Cámaras que giran</a>.</p>
-<div class="entorno" id="entorno" tabindex="0" role="region" aria-label="Imagen, se desplaza a los costados"><div class="lienzo" id="lienzo"><img id="imagen" alt="Imagen de la cámara con las zonas marcadas"></div></div>
-<p><button class="segundo" id="dibujar" aria-pressed="false">Dibujar una zona sobre la imagen</button></p></section><script type="module" src="/avisos/zonas.js"></script>""", "/avisos/zonas")
+<p class="ayuda" id="dos" hidden>Esta cámara tiene dos vistas: pintá las dos.</p><p id="sin" hidden>Esta cámara gira y todavía no tiene su imagen del entorno. Se saca en <a href="/avisos/rondas">Cámaras que giran</a>.</p></section>
+<section class="tarjeta" id="taller"><h2>Pintar</h2>
+<div class="botones" role="group" aria-label="Con qué pintar" id="paleta"></div>
+<div class="renglon"><p><label for="herramienta">Herramienta</label><select id="herramienta"><option value="pincel">Pincel</option><option value="balde">Balde: llena lo que está rodeado</option></select></p>
+<p><label for="grosor">Tamaño del pincel</label><select id="grosor"><option value="1">Fino</option><option value="3" selected>Mediano</option><option value="7">Grueso</option></select></p>
+<button class="segundo" id="pintar" aria-pressed="true">Pintar con el dedo o el mouse</button><button class="segundo" id="deshacer" disabled>Deshacer</button><button class="segundo" id="limpiar">Despintar todo</button></div>
+<div class="botones" id="girar" role="group" aria-label="Girar la imagen" hidden><button class="segundo" id="izquierda">Girar a la izquierda</button><button class="segundo" id="derecha">Girar a la derecha</button></div>
+<div class="entorno" id="entorno" tabindex="0" role="region" aria-label="Imagen, se desplaza a los costados"><div class="lienzo dibujando" id="lienzo"><img id="imagen" alt="Imagen de la cámara. Lo pintado está escrito abajo."><canvas id="capa" width="{pisos.ANCHO}" height="{pisos.ALTO}" aria-hidden="true"></canvas></div></div>
+<h3>Lo pintado</h3><ul class="lista" id="resumen" role="status"></ul><p role="status" id="gente"></p>
+<details class="filtro"><summary>Pintar sin dibujar</summary><p class="ayuda">Pinta un rectángulo con el lugar elegido arriba. Los números van de 0 a 100: a lo ancho, de izquierda a derecha; en altura, de arriba hacia abajo.</p>
+<div class="renglon">{numero("desde", "Izquierda", 0)}{numero("hasta", "Derecha", 100)}{numero("arriba", "Arriba", 50)}{numero("abajo", "Abajo", 100)}<button class="segundo" id="llenar">Pintar el rectángulo</button><button class="segundo" id="aca" disabled>Pintar donde está la persona</button></div></details></section>
+<section class="tarjeta"><h2>Lugares</h2><p class="ayuda">Son los mismos para todas las cámaras. En los que tienen horario, avisa fuera de ese horario; el modo En casa los calla y el modo Afuera los hace avisar siempre.</p>
+<p class="ayuda">El aviso por quedarse mucho rato vale a cualquier hora y en cualquier modo, también en los lugares públicos. El de los autos cuenta desde que se detienen: el que ya estaba estacionado no avisa.</p>
+<p class="ayuda">El nivel de alerta vale para todos los avisos de ese lugar. «Con confirmación» se repite cada minuto, hasta {INSISTE} veces, hasta que alguien toque Confirmar. Al confirmar se termina la espera entre avisos de ese lugar: si entra alguien de nuevo, avisa enseguida.</p>
+<p class="ayuda">No avisar por caras conocidas vale solo para lo pintado, y hace que los demás avisos de ese lugar tarden unos 10 segundos. No es una llave: la cámara puede confundir una cara, y de lejos o de noche casi nunca las reconoce, así que un conocido igual puede hacer sonar el aviso.</p>
+<ul class="lista" id="lugares"></ul><p><button class="segundo" id="agregar">Agregar un lugar</button></p></section>
+<p><button id="guardar">Guardar todo</button></p><script type="module" src="/avisos/zonas.js"></script>""", "/avisos/zonas")
 
-def revisar_areas(texto, tipos=None):
+
+def revisar_areas(texto):
     """Áreas que llegan de la página, ya limpias, o ValueError con un texto para mostrar."""
     try:
-        areas = [{"nombre": str(a["nombre"]).strip()[:40] or "Sin nombre", **{k: float(a[k]) for k in ("desde", "hasta", "arriba", "abajo")}, **({"tipo": tipos[tipos.index(a["tipo"])]} if tipos else {})} for a in json.loads(texto)]
+        areas = [{"nombre": str(a["nombre"]).strip()[:40] or "Sin nombre", **{k: float(a[k]) for k in ("desde", "hasta", "arriba", "abajo")}} for a in json.loads(texto)]
     except (ValueError, TypeError, KeyError):
         raise ValueError("Las áreas llegaron mal.") from None
     if len(areas) > 12:
@@ -698,8 +801,24 @@ class Web(BaseHTTPRequestHandler):
         self.cabeceras(codigo, tipo, len(b), **mas)
         self.wfile.write(b)
 
+    def galleta(self, sesion):
+        return f"aicam={sesion}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={ingreso.DIAS * 86400 if sesion else 0}"
+
     def ir(self, ruta, galleta=None):
-        self.responder("", 303, Location=ruta, **({"Set_Cookie": f"aicam={galleta}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={ingreso.DIAS * 86400 if galleta else 0}"} if galleta is not None else {}))
+        self.responder("", 303, Location=ruta, **({"Set_Cookie": self.galleta(galleta)} if galleta is not None else {}))
+
+    def nuevos(self, n):
+        """Los avisos que salieron después del número n, para la aplicación. Si no hay ninguno, espera un rato a que salga. Sin n, contesta por cuál va."""
+        ultimo = lambda: (aprender.hacer("SELECT max(n) FROM mandados") or [(0,)])[0][0] or 0
+        fin, n, hasta = time.time() + ESPERA, int(n) if re.fullmatch(r"[0-9]{1,15}", n) else None, ultimo()
+        while hasta == n and time.time() < fin:
+            escuchando[0] = time.time()
+            time.sleep(1)
+            hasta = ultimo()
+        if not ingreso.quien_es(self.sesion()):  # se la pueden cerrar mientras espera
+            return self.responder("Hay que ingresar", 401, "text/plain")
+        van = aprender.hacer("SELECT * FROM mandados WHERE n > ? AND n <= ? AND hora > ? ORDER BY n DESC LIMIT 20", n, hasta, time.time() - 86400)[::-1] if n is not None else []
+        self.responder(json.dumps({"hasta": hasta, "avisos": [dict(a) for a in van]}), tipo="application/json", Set_Cookie=self.galleta(self.sesion()))
 
     def telefono(self, camara):
         """Le pasa a go2rtc el video que va mandando el teléfono (FLV, en pedazos). Se vuelve a armar cada pedazo: a go2rtc solo le llegan datos, nunca otro pedido."""
@@ -907,12 +1026,14 @@ class Web(BaseHTTPRequestHandler):
                     return self.responder(f.read(), tipo="image/jpeg")
             except FileNotFoundError:
                 return self.responder("Todavía no hay imagen", 404)
+        if ruta == "/avisos/nuevos":
+            return self.nuevos(q.get("n", ""))
         if ruta == "/avisos/zonas/datos":
             camara = q.get("camara", "")
             if camara not in paginas.titulos():
                 return self.responder("No existe esa cámara", 404)
             gira = en_entorno(camara)
-            return self.responder(json.dumps({"zonas": ronda.leer_json(ZONAS, {}).get(camara, []), "gira": gira, "dos": ronda.CAMARAS[camara.removesuffix("_fija")]["dos_lentes"],
+            return self.responder(json.dumps({"lugares": (p := pisos.leer())["lugares"], "pintura": pisos.plegar(p["pintado"].get(camara, "." * pisos.ANCHO * pisos.ALTO)), "colores": pisos.COLORES, "reglas": pisos.REGLAS, "demoras": pisos.DEMORAS, "niveles": pisos.NIVELES, "gira": gira, "casa": datos_ronda(camara)["casa"]["x"] if gira else 0, "dos": ronda.CAMARAS[camara.removesuffix("_fija")]["dos_lentes"],
                                               "gente": paginas.motor("donde/" + camara, espera=8), "hay": not gira or bool(datos_ronda(camara)["sacada"])}), tipo="application/json")
         if ruta == "/avisos/ia/objetos":
             camara = q.get("camara", "")
@@ -1017,14 +1138,23 @@ class Web(BaseHTTPRequestHandler):
                 return self.responder(pagina_buscados(mensaje=guardar_buscado(uno)))
             except ValueError as x:
                 return self.responder(pagina_buscados(uno("texto"), f"No se guardó. {x}", True), 400)
-        if ruta not in ("/avisos/", "/avisos", "/avisos/rondas", "/avisos/zonas"):
+        if ruta not in ("/avisos/", "/avisos", "/avisos/rondas", "/avisos/zonas", "/avisos/ignorado"):
             return self.responder("No existe", 404)
+        if ruta == "/avisos/ignorado":
+            titulo = paginas.titulos().get(uno("camara"))
+            if not titulo:
+                return self.responder(pagina_ignorado("No existe esa cámara. No se cambió nada."), 400)
+            with candado:
+                a = ronda.leer_json(AJUSTES, {})
+                ronda.escribir_json(AJUSTES, {**a, "atentas": sorted({*a.get("atentas", [])} - {uno("camara")} | ({uno("camara")} if "usa" not in f else set()))})
+            return self.responder(pagina_ignorado(f"Listo. {titulo} {'ignora el movimiento de siempre' if 'usa' in f else 'ahora atiende todo el movimiento'}. Tarda unos segundos en notarse."))
         if ruta == "/avisos/zonas":
             try:
                 if uno("camara") not in paginas.titulos():
                     raise ValueError("No existe esa cámara.")
+                lugares, celdas = pisos.revisar(uno("lugares"), uno("pintura"))
                 with candado:
-                    ronda.escribir_json(ZONAS, {**ronda.leer_json(ZONAS, {}), uno("camara"): revisar_areas(uno("zonas"), TIPOS)})
+                    pisos.guardar(uno("camara"), lugares, celdas)
                 return self.responder("{}", tipo="application/json")
             except ValueError as x:
                 return self.responder(json.dumps({"error": str(x)}), 400, "application/json")
@@ -1049,7 +1179,8 @@ class Web(BaseHTTPRequestHandler):
                 mandar(c, "Prueba de las cámaras", "Los avisos funcionan.")
                 return self.responder(pagina(c, "Mandé un aviso de prueba."))
             if uno("accion") == "grabacion":
-                ronda.escribir_json(AJUSTES, ajustes_nuevos(f))
+                with candado:
+                    ronda.escribir_json(AJUSTES, {**ronda.leer_json(AJUSTES, {}), **ajustes_nuevos(f)})  # sin pisar lo que se elige en otras páginas
                 return self.responder(pagina(c, "Cambios guardados."))
             c = desde_formulario(f, c)
             guardar(c)
@@ -1227,6 +1358,69 @@ def probar():
     assert merece_aviso(c, {**e, "avisa": True}, d) and not merece_aviso(c, {**e, "avisa": False}, d)
     assert not merece_aviso(c, {**e, "avisa": None}, d) and merece_aviso(c, {**e, "avisa": None}, d + 11) and merece_aviso(c, {**e, "avisa": None, "end_time": d}, d + 1)
     assert not merece_aviso(c, {**e, "data": {"top_score": 0.6}}, d) and not merece_aviso({**c, "activo": False}, e, d)
+    dentro, si = {**e, "id": "p", "label": "person", "camera": "a_fija", "zonas": ["Vereda", "Patio"], "avisa": False, "descartada": False}, {"p": {"persona": True}}
+    base = pisos.TODOS
+    piso = lambda regla, **k: {"lugares": [{"nombre": "Vereda", "regla": "siempre", **base}, {"nombre": "Patio", "regla": regla, **base, **k}], "pintado": {}}
+    va = lambda regla="nunca", c=c, e=dentro, o=si, **k: [t for t, *_ in por_lugares(c, e, o, piso(regla, **k), d)]  # d es domingo a las 10
+    assert va() == va(c={**c, "modo": "casa"}) == ["Persona en Patio"] and not va("siempre") and not va("horario") and va("horario", hasta="09:00") == va("horario", dias=[True] * 6 + [False]) == ["Persona en Patio"]
+    assert not va("horario", c={**c, "modo": "casa"}, hasta="09:00") and va("horario", c={**c, "modo": "afuera"}) and not va("horario", desde="22:00", hasta="10:30") and va("horario", desde="22:00", hasta="09:30")
+    assert not any((va(o={}), va(o={"p": {"persona": False}}), va(e={**dentro, "zonas": []}), va(c={**c, "activo": False}), va(e={**dentro, "descartada": True})))
+    mucho, ana = {**dentro, "estuvo": {"Patio": 60, "Vereda": 500}}, {**dentro, "sub_label": "Ana"}
+    assert va("siempre", e=mucho, demora=60, c={**c, "modo": "casa"}) == ["Alguien se quedó más de 1 minuto en Patio"] and not va("siempre", e=mucho, demora=120) and va(e=mucho, demora=60) == ["Persona en Patio"] and not va("siempre", e=mucho, demora=60, o={})
+    assert va(e=ana) and not va(e=ana, conocidos=True) and not va("siempre", e={**mucho, "sub_label": "Ana"}, demora=60, conocidos=True)
+    assert not va(conocidos=True) and va(conocidos=True, e={**dentro, "start_time": d - 10}) and va(conocidos=True, e={**dentro, "end_time": d})  # espera por si se reconoce la cara
+    auto = {**mucho, "label": "car"}
+    assert va("siempre", e=auto, autos=60, o={}) == ["Auto detenido más de 1 minuto en Patio"] and not va("nunca", e=auto) and not va(e=auto, autos=120) and not va(e={**auto, "descartada": True}, autos=60) and va(e={**auto, "label": "motorcycle"}, autos=30) == ["Moto detenida más de 30 segundos en Patio"]
+    pide, ve = opinion.pedir, opinion.mirada.mirar
+    opinion.pedir = lambda r: b""
+    for r, es in ((None, True), ([], False), ([("car", .3, [0, 0, 1, 1])], True), ([("person", .9, [0, 0, 1, 1])], False)):
+        opinion.mirada.mirar = lambda _: r
+        assert hay_vehiculo({**auto, "caja": [0, 0, 1, 1]}) == es, r
+    opinion.pedir, opinion.mirada.mirar = pide, ve
+    global mandar
+    real, salio, av, ul = mandar, [], {"p": d}, {"a": d}  # ya se avisó por el horario general
+    leer_piso, pisos.leer, mandar = pisos.leer, lambda: piso("nunca"), lambda c, *x: salio.append(x)
+    for cuando, id in ((d, "p"), (d + 60, "p"), (d + 60, "q"), (d + 601, "q")):
+        avisar_lugares_pintados({**c, "pausa": 10}, [{**dentro, "id": id}], av, ul, {id: {"persona": True}}, cuando)
+    lleno, pedir_ = [], pedir_eventos
+    import tempfile
+    carpeta, base_ = tempfile.TemporaryDirectory(), aprender.ARCHIVO
+    aprender.ARCHIVO = carpeta.name + "/a.db"
+    pisos.leer = lambda: {"lugares": [{"nombre": "Vereda", **base, "regla": "nunca", "nivel": "silencioso"}, {"nombre": "Patio", **base, "regla": "nunca", "nivel": "confirmar"}]}
+    mandar, av2, ul2 = lambda c, *x: lleno.append(x), {}, {}
+    for zonas, cuando in ((["Vereda"], d), (["Vereda"], d + 5), (["Vereda", "Patio"], d + 10), (["Vereda", "Patio"], d + 15)):
+        avisar_lugares_pintados({**c, "pausa": 10}, [{**dentro, "zonas": zonas}], av2, ul2, si, cuando)
+        assert ("p" in av2) == ("Patio" in zonas)  # el silencioso no calla al del horario general, ni al más fuerte
+    assert [(x[0], x[3]) for x in lleno] == [("Persona en Vereda", "silencioso"), ("Persona en Patio", "confirmar")] and "confirmá" in lleno[1][1], lleno
+    pisos.leer = lambda: {"lugares": [{"nombre": "Vereda", **base, "regla": "nunca", "nivel": "confirmar"}, {"nombre": "Patio", **base, "regla": "nunca", "nivel": "normal"}]}
+    av3, ul3, van = {}, {}, len(lleno)
+    for id, zonas, cuando in (("m", ["Vereda"], d), ("n", ["Vereda"], d + 30), ("n", ["Vereda", "Patio"], d + 60), ("o", ["Patio"], d + 90), ("o", ["Patio"], d + 700)):
+        avisar_lugares_pintados({**c, "pausa": 10}, [{**dentro, "id": id, "zonas": zonas}], av3, ul3, {id: {"persona": True}}, cuando)
+    assert [x[0] for x in lleno[van:]] == ["Persona en Vereda", "Persona en Patio", "Persona en Patio"], lleno[van:]  # el de un lugar, aunque sea más fuerte, no calla el de otro
+    del lleno[van:]
+    for id, confirma, suena in (("s", "", 1), ("t", "", 0), ("t", "n", 0), ("t", "s", 1), ("s", "", 0), ("t", "t", 0), ("u", "", 1)):  # confirmar termina la pausa de ese lugar; el mismo no vuelve a sonar
+        aprender.confirmados += [confirma] * bool(confirma)
+        avisar_lugares_pintados({**c, "pausa": 10}, [{**dentro, "id": id, "zonas": ["Vereda"]}], av3, ul3, {id: {"persona": True}}, d + 5000 + len(lleno))
+        assert len(lleno) - van == suena and not aprender.confirmados, (id, confirma)
+        del lleno[van:]
+    aprender.hacer("DELETE FROM sin_confirmar WHERE id IN ('s', 't', 'u')")
+    aprender.hacer("DELETE FROM sin_confirmar WHERE id = 'm'")
+    globals()["pedir_eventos"] = lambda **k: [dentro]
+    insistir(c, d + 60), insistir({**c, "activo": False}, d + 71), insistir(c, d + 71), insistir(c, d + 80)
+    assert len(lleno) == 3 and lleno[2][0] == "Sin confirmar: Persona en Patio" and "Aviso 2 de 15" in lleno[2][1] and lleno[2][2] == ver_en({"id": "p"})
+    [insistir(c, d + 71 + 60 * k) for k in range(1, 30)]
+    assert len(lleno) == INSISTE + 1 and len(aprender.hacer("SELECT * FROM sin_confirmar")) == 1  # deja de sonar, pero queda en la portada
+    aprender.hacer("UPDATE sin_confirmar SET veces = 1")
+    globals()["pedir_eventos"] = lambda **k: [{**dentro, "descartada": True}]
+    insistir(c, d + 5000)
+    assert len(lleno) == INSISTE + 1 and not aprender.hacer("SELECT * FROM sin_confirmar")  # la marcaron como falsa
+    globals()["pedir_eventos"], aprender.ARCHIVO, mandar = pedir_, base_, lambda c, *x: salio.append(x)
+    pisos.leer = lambda: piso("siempre", autos=60)
+    for id, cuando in (("r", d + 1300), ("r", d + 9000)):  # un auto avisa una sola vez aunque siga ahí
+        avisar_lugares_pintados({**c, "pausa": 10}, [{**auto, "id": id}], av, ul, {}, cuando)
+    assert salio.pop()[:2] == ("Auto detenido más de 1 minuto en Patio", "a. Pasó por: Vereda, después Patio. Apareció a las 09:59.") and len(salio) == 2, salio
+    pisos.leer, mandar = leer_piso, real
+    assert [x[0] for x in salio] == ["Persona en Patio"] * 2 and "Persona sin reconocer. a. Pasó por: Vereda, después Patio. Apareció a las 09:59." == salio[0][1] and "id=p" in salio[0][2] and "id=q" in salio[1][2], salio
     f = {"segundos": ["5"], "seguridad": ["80"], "pausa": ["0"]}
     for i in range(7):
         f |= {f"desde{i}": ["08:00"], f"hasta{i}": ["17:00"]}
@@ -1249,12 +1443,6 @@ def probar():
         except ValueError:
             continue
         raise AssertionError(malo)
-    assert revisar_areas(json.dumps([{**area, "tipo": "nunca"}]), TIPOS)[0]["tipo"] == "nunca"
-    try:
-        revisar_areas(json.dumps([{**area, "tipo": "<x>"}]), TIPOS)
-        raise AssertionError("tipo")
-    except ValueError:
-        pass
     o = {"id": "a", "label": "person", "firme": True, "desde": 100}
     assert seguros([o], {"a": {"persona": True}}, 101) and not seguros([o], {"a": {"persona": False}}, 200) and not seguros([o], {}, 105) and not seguros([{**o, "firme": False}], {"a": {"persona": True}}, 200)
     assert seguros([{**o, "label": "dog"}], {}, 101)
@@ -1377,12 +1565,13 @@ def probar_permisos():
         return s
 
     antes = [(m, k, getattr(m, k)) for m, k in ((ingreso, "DATOS"), (navegador, "ARCHIVO"), (navegador, "publica"), (navegador, "mandar"), (paginas, "MOTOR"), (ronda, "DATOS"), (ronda, "CAMARAS"), (buscar, "BUSCADOS"), (buscar, "preguntar"), (opinion, "ARCHIVO"), (aprender, "ARCHIVO"))]
-    propias, pruebas, real = {k: g[k] for k in ("MOTOR", "ARCHIVO", "AJUSTES", "ZONAS", "mandar", "urlopen")}, [], urlopen
+    propias, pruebas, real = {k: g[k] for k in ("MOTOR", "ARCHIVO", "AJUSTES", "mandar", "urlopen")}, [], urlopen
     with tempfile.TemporaryDirectory() as tmp:
         try:
             motor, _ = abrir(0, Motor, casa), abrir(1984, Motor, casa)
             url = f"http://{casa}:{motor.server_port}"
-            g.update(MOTOR=url, ARCHIVO=tmp + "/avisos.json", AJUSTES=tmp + "/ajustes.json", ZONAS=tmp + "/zonas.json", mandar=lambda *a: pruebas.append("ntfy"),
+            pisos.ARCHIVO = tmp + "/pisos.json"
+            g.update(MOTOR=url, ARCHIVO=tmp + "/avisos.json", AJUSTES=tmp + "/ajustes.json", mandar=lambda *a: pruebas.append("ntfy"),
                      urlopen=lambda r, *a, **k: real(r if isinstance(r, Request) or "//ronda:" not in r else url + "/api/objetos", *a, **k))
             import camaras
             for (m, k, _), v in zip(antes, (tmp + "/ingreso", tmp + "/ingreso/n.json", lambda: "x", lambda *a, solo=None: pruebas.append(solo) or 1, url, tmp, {"c1": {**camaras.GENERAL, "titulo": "Patio"}}, tmp + "/b.json", lambda *a, **k: [], tmp + "/o.json", tmp + "/aprendido.db")):
@@ -1429,7 +1618,7 @@ def probar_permisos():
             foto, viene = "/api/events/1.5-ab/thumbnail.jpg", {"User-Agent": "x AIcamApp/1"}
             assert "immutable" in cabeza(foto, **viene)[0]["Cache-Control"] and cabeza(foto)[0]["Cache-Control"] == cabeza("/api/c1/latest.jpg", **viene)[0]["Cache-Control"] == cabeza(foto.replace("1.5", f"{time.time():.1f}"), **viene)[0]["Cache-Control"] == "no-store"
             # un teléfono de cámara: solo quien manda, y a go2rtc le llega el video tal cual
-            global TELEFONOS
+            global TELEFONOS, ESPERA
             TELEFONOS, ronda.CAMARAS["tel"] = tmp + "/telefonos.json", {**camaras.GENERAL, "titulo": "T", "telefono": True}
             assert [pedir(q, "POST", r, cuerpo={"accion": "prender"})[0] for q in (None, "beto") for r in ("/telefono", "/telefono/video")] == [401, 401, 403, 403] and not os.path.exists(TELEFONOS)
             assert pedir("ana", "POST", "/telefono", cuerpo={"accion": "prender"})[1] == '{"camara": "tel"}' and ronda.leer_json(TELEFONOS) == {"tel": True} and pedir("ana", "POST", "/telefono/video")[0] == 411
@@ -1451,6 +1640,25 @@ def probar_permisos():
                 g["MOTOR"] = vivo
             del ronda.CAMARAS["tel"]
             os.remove(TELEFONOS)
+            # los avisos para la aplicación
+            aprender.ARCHIVO, ESPERA, su, antes_ = tmp + "/ingreso/n.db", 2, lambda r: json.loads(r[1]), (aprender.ARCHIVO, ESPERA, g["urlopen"], navegador.mandar)
+            assert su(pedir("beto", "GET", "/avisos/nuevos")) == {"hasta": 0, "avisos": []} and pedir(None, "GET", "/avisos/nuevos?n=0")[0] == 401
+            def sin_red(*a, **k):
+                raise OSError("sin red")
+            g["urlopen"], navegador.mandar, escuchando[0] = sin_red, lambda *a, **k: 0, 0
+            try:
+                propias["mandar"]({"canal": "x"}, "nadie", "b")
+                raise AssertionError("tenía que fallar")
+            except OSError:
+                pass
+            sale = threading.Timer(.7, propias["mandar"], ({"canal": "x"}, "Persona en Patio", "Ana", "/historial/ver?id=1", "confirmar"))  # sin ntfy, pero con una aplicación esperando
+            sale.start()
+            r = su(pedir("beto", "GET", "/avisos/nuevos?n=0"))
+            assert r["hasta"] == 1 and [(a["titulo"], a["ir"], a["nivel"]) for a in r["avisos"]] == [("Persona en Patio", "/historial/ver?id=1", "confirmar")], r
+            assert "aicam=" + sesiones["beto"] in cabeza("/avisos/nuevos", Cookie="aicam=" + sesiones["beto"])[0]["Set-Cookie"]
+            empezo = time.time()
+            assert su(pedir("beto", "GET", "/avisos/nuevos?n=1")) == {"hasta": 1, "avisos": []} and time.time() - empezo > 1.5 and su(pedir("beto", "GET", "/avisos/nuevos?n=9"))["hasta"] == 1
+            aprender.ARCHIVO, ESPERA, g["urlopen"], navegador.mandar = antes_
             assert [pedir(q, "GET", "/app/version.json")[0] for q in (None, "beto")] == [303, 404] and pedir("beto", "GET", "/app/../personas")[0] == 403
             assert "/app/AIcam.apk" in pedir("beto", "GET", "/cuenta")[1] and "/app/AIcam.apk" not in pedir("beto", "GET", "/cuenta", User_Agent="AIcamApp/1")[1]
             datos = "&".join(f"{k}={v}" for k, v in {"c": "c1", "camara": "c1", "id": ev["id"], "texto": "gato", "desde": 1, "hasta": 5, "hora": "10:00", "momento": "", "quitar": "1"}.items())
@@ -1497,8 +1705,13 @@ def probar_permisos():
 
             llego.clear()
             for r, cuerpo, bien in (("/", {"modo": "afuera"}, 303), ("/historial", {"accion": "vistos", "hasta": "5"}, 303), ("/historial/ver?id=1.5-ab", {"accion": "guardar"}, 303), ("/grabaciones", {"accion": "guardar", "camara": "c1", "desde": "5"}, 303), ("/guardados", {"accion": "quitar", "id": "1"}, 303),
-                                    ("/api/mover/c1?x=1", {}, 200), ("/api/hablar/c1", {"x": "a" * 30000}, 200), ("/api/mover/c1", {"x": "a" * 30000}, 413), ("/api/faces/x/delete", {}, 200), ("/api/vistos", {}, 404), ("/avisos/rondas", {"camara": "c1", "accion": "panorama"}, 200), ("/avisos/zonas", {"camara": "c1", "zonas": "[]"}, 200), ("/avisos/", {"accion": "probar"}, 200), ("/avisos/buscados", {"accion": "quitar"}, 200), ("/no-existe", {}, 404)):
+                                    ("/api/mover/c1?x=1", {}, 200), ("/api/hablar/c1", {"x": "a" * 30000}, 200), ("/api/mover/c1", {"x": "a" * 30000}, 413), ("/api/faces/x/delete", {}, 200), ("/api/vistos", {}, 404), ("/avisos/rondas", {"camara": "c1", "accion": "panorama"}, 200), ("/avisos/zonas", {"camara": "c1", "lugares": "[]", "pintura": f".{pisos.ANCHO * pisos.ALTO}"}, 200), ("/avisos/zonas", {"camara": "c1", "lugares": "[]", "pintura": "A5"}, 400), ("/avisos/", {"accion": "probar"}, 200), ("/avisos/buscados", {"accion": "quitar"}, 200), ("/no-existe", {}, 404)):
                 assert pedir("ana", "POST", r, cuerpo=cuerpo)[0] == bien, r
+            quedan = lambda **c: (pedir("ana", "POST", "/avisos/ignorado", cuerpo=c), ronda.leer_json(AJUSTES, {}).get("atentas"))
+            (codigo, texto, _), a = quedan(camara="c1")
+            assert codigo == 200 and a == ["c1"] and "atiende todo el movimiento" in texto and 'id="usa-c1" name="usa">' in texto and 'id="usa-c2" name="usa" checked' in texto, texto
+            assert pedir("ana", "POST", "/avisos/", cuerpo={"accion": "grabacion", "todo": 3, "movimiento": 7, "personas": 30, "sensibilidad": 30})[0] == 200 and ronda.leer_json(AJUSTES) == {**ajustes_nuevos({k: [str(v)] for k, v in {"todo": 3, "movimiento": 7, "personas": 30, "sensibilidad": 30}.items()}), "atentas": ["c1"]}
+            assert quedan(camara="zz")[0][0] == 400 and quedan(camara="c1", usa="on")[1] == []
             assert leer()["modo"] == "afuera" and [x for x in llego if x[0] == "P"] == ["POST /api/vistos", "POST /api/guardados", "POST /api/guardados", "POST /api/guardados/1/quitar", "POST /api/mover/c1?x=1", "POST /api/hablar/c1?", "POST /api/faces/x/delete?"] and pruebas == ["ntfy"]
 
             llego.clear()

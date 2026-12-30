@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-import camaras, mirada, oido, ronda
+import camaras, mirada, oido, pisos, ronda
 
 DATOS, GRABACIONES = "/datos/motor", "/grabaciones"
 CADA = 5  # cuadros por segundo que se miran
@@ -16,9 +16,9 @@ OTROS, CONFIRMA_OTROS = {"bus", "truck", "bird", "backpack", "handbag", "suitcas
 AJUSTES = {"todo": 3, "movimiento": 7, "personas": 30, "sensibilidad": 30, "caras": 1, "sonidos": 1, "otros": 0}  # días que se guarda cada cosa, y lo que se elige en Avisos y horarios
 MINIMO, CONFIRMA, SEVA, QUIETO, GIRO, CALLADA = .5, .7, 8, 10, .35, 45  # seguridad para mirar y para registrar; segundos sin verlo y sin moverse; parte de la imagen que cambia si gira la cámara; segundos sin terminar un tramo para dar por trabada la grabación
 RELOJ = "-use_wallclock_as_timestamps 1"  # la hora la pone esta PC: hay cámaras que cambian la suya de golpe, y la grabación quedaba esperando para siempre
-ZONAS = "/datos/zonas.json"  # {vista: [áreas de 0 a 1, con su tipo: "solo", avisar solo acá, o "nunca"]}
 ENTERA = 8  # cada cuántos segundos la segunda mirada ve la imagen entera de cada cámara. Tarda cerca de uno por imagen: con cuatro cámaras ocupa media placa
 BUSCA = {"cat": .5, "dog": .5, "person": .7}  # lo que se le cree a la segunda mirada. Vehículos no: de noche vio una bicicleta con .81 donde no había
+AUTOS = {"car", "motorcycle"}  # lo que puede avisar si se detiene en un lugar pintado. shortcut: una camioneta que el modelo toma por camión no cuenta, sumar truck si hace falta
 LIBRE = 20 << 30  # espacio que siempre tiene que quedar en el disco
 HABLA, HABLA_PESO = 30, 1_000_000  # segundos y bytes de un mensaje para el parlante
 
@@ -54,9 +54,14 @@ def para_go2rtc(todas, entorno=os.environ):
             fuentes[n + "_vivo"] = [f"ffmpeg:{n}#video=copy" + "#audio=aac" * c["sonido"]]  # los navegadores no entienden el sonido de la cámara; aparte, porque en la misma se mezclaban los videos
             continue
         fuentes[n + "_doble"] = [video]
-        for vista, y in ((n, "ih/2"), (n + "_fija", "0")):  # la placa de video separa los dos lentes y los pasa a un formato que todos los navegadores entienden
+        if c["video_fija"]:
+            fuentes[n + "_otra"] = [completa(c["video_fija"])]
+            partes = ((n, "_doble", ""), (n + "_fija", "_otra", ""))
+        else:
+            partes = ((n, "_doble", "crop=iw:ih/2:0:ih/2,"), (n + "_fija", "_doble", "crop=iw:ih/2:0:0,"))
+        for vista, de, corte in partes:  # la placa de video separa los dos lentes y los pasa a un formato que todos los navegadores entienden
             fuentes[vista] = [f"exec:ffmpeg -hide_banner -loglevel error -hwaccel vaapi -hwaccel_output_format vaapi -rtsp_transport tcp -timeout 10000000 {RELOJ} "
-                              f"-i rtsp://127.0.0.1:8554/{n}_doble -vf crop=iw:ih/2:0:{y},scale_vaapi=1536:{round(768 * c['alto'] / c['ancho']) * 2}:format=nv12 -c:v h264_vaapi -b:v 1500k -maxrate 2500k -bf 0 -g 24 "
+                              f"-i rtsp://127.0.0.1:8554/{n}{de} -vf {corte}scale_vaapi=1536:{round(768 * c['alto'] / c['ancho']) * 2}:format=nv12 -c:v h264_vaapi -b:v 1500k -maxrate 2500k -bf 0 -g 24 "
                               "-c:a aac -ar 16000 -rtsp_transport tcp -f rtsp {output}"]
     return {"api": {"listen": ":1984"}, "rtsp": {"listen": "127.0.0.1:8554"}, "webrtc": {"listen": ""}, "srtp": {"listen": ""}, "log": {"level": "warn"}, "streams": fuentes}
 
@@ -78,6 +83,8 @@ class Historial:
         if "zonas" not in [x["name"] for x in s.hacer("PRAGMA table_info(eventos)")]:
             s.hacer("ALTER TABLE eventos ADD COLUMN avisa INTEGER")
             s.hacer("ALTER TABLE eventos ADD COLUMN zonas TEXT")
+        if "estuvo" not in [x["name"] for x in s.hacer("PRAGMA table_info(eventos)")]:
+            s.hacer("ALTER TABLE eventos ADD COLUMN estuvo TEXT")  # {lugar pintado: segundos seguidos}
         if "celdas" not in [x["name"] for x in s.hacer("PRAGMA table_info(tramos)")]:
             s.hacer("ALTER TABLE tramos ADD COLUMN celdas BLOB")
         if "todas" not in [x["name"] for x in s.hacer("PRAGMA table_info(tramos)")]:
@@ -131,7 +138,7 @@ class Historial:
             donde.append("descartada = 0")
         filas = s.hacer(f"SELECT *, id IN (SELECT evento FROM guardados) AS guardado FROM eventos WHERE {' AND '.join(donde)} ORDER BY desde DESC LIMIT ?", *datos, min(int(q.get("limit") or 100), 500))
         return [{"id": f["id"], "camera": f["camara"], "label": f["que"], "era": f["era"], "sub_label": f["nombre"], "start_time": f["desde"], "end_time": f["hasta"],
-                 "descartada": bool(f["descartada"]), "guardado": bool(f["guardado"]), "revisado": bool(f["revisado"]), "caja": json.loads(f["caja"] or "null"), "foto": f["foto"], "avisa": f["avisa"] and bool(f["avisa"] > 0), "zonas": json.loads(f["zonas"] or "[]"), "data": {"top_score": f["seguridad"], "description": f["nota"]}} for f in filas]
+                 "descartada": bool(f["descartada"]), "guardado": bool(f["guardado"]), "revisado": bool(f["revisado"]), "caja": json.loads(f["caja"] or "null"), "foto": f["foto"], "avisa": f["avisa"] and bool(f["avisa"] > 0), "zonas": json.loads(f["zonas"] or "[]"), "estuvo": json.loads(f["estuvo"] or "{}"), "data": {"top_score": f["seguridad"], "description": f["nota"]}} for f in filas]
 
 
 def cerca(a, b):
@@ -185,6 +192,7 @@ class Movimiento:
     def __init__(s, mueve=False, archivo=None):
         import numpy as np
         s.archivo, s.alguien, s.n, s.junto = archivo, False, 0, np.zeros((18, 32), bool)  # alguien: lo pone la Vista si hay una persona o un animal
+        s.atenta = False  # si esa cámara tiene apagado ignorar: atiende todo, pero sigue aprendiendo por si lo vuelven a prender
         s.fondo, s.habitual, s.celdas, s.todas = None, None, 0, 0  # celdas: dónde se mueve algo ahora fuera de lo habitual, un bit por cada lugar de la grilla. todas: también lo habitual
         s.mueve, s.antes, s.falta, s.vistas = mueve, None, 0, deque(maxlen=20)  # si la cámara gira; el cuadro anterior; cuadros que faltan para que se asiente; y lo habitual de cada lugar adonde mira: [imagen, habitual, cuánto se movió hace poco, última vez que se movió seguido]
         s.vista = s.nueva(np.zeros((180, 320), np.float32))  # shortcut: si la cámara es fija hay una sola; si la corren de lugar, lo aprendido queda mal hasta DURA
@@ -250,7 +258,7 @@ class Movimiento:
     def sabido(s):
         """Cuánto se espera que se mueva cada lugar de la grilla, de 0 a 1. Desde 1 - NUEVO, lo que se mueva ahí no llama la atención."""
         import numpy as np
-        return np.where(time.time() - s.vista[3] < s.DURA, 1, s.habitual)
+        return np.zeros((18, 32), np.float32) if s.atenta else np.where(time.time() - s.vista[3] < s.DURA, 1, s.habitual)
 
     def ignora(s):
         """La grilla de lugares que ahora no llaman la atención, o None si la imagen todavía no se asentó."""
@@ -323,9 +331,12 @@ def estadisticas(historial, camara, dias, ahora, a, nombres):
             primeros[n] = min(t, primeros.get(n, t))
     # se puede comparar si todas las cámaras ya estaban, nada se borró por viejo y ningún día quedó vacío (sistema apagado)
     completo = antes >= limite and primeros and all(primeros[n] <= antes for n in nombres if n in primeros) and historial.hacer(f"SELECT count(DISTINCT {fecha}) FROM eventos WHERE desde >= ? AND desde < ?", antes, desde)[0][0] == dias
+    lugares = {}
+    for lugar, dia, n in historial.hacer(f"SELECT z.value, {fecha}, count(*) FROM eventos, json_each(eventos.zonas) z WHERE que = 'person' AND descartada = 0 AND desde >= ? AND desde <= ? AND {suya} GROUP BY 1, 2 ORDER BY 1, 2", max(desde, limite), ahora, camara, camara):
+        lugares.setdefault(lugar, {})[dia] = n
     todo = max(desde, ahora - 86400 * a["todo"])  # más atrás ya se borró lo quieto: el porcentaje daría de más
     return {"desde": desde, "inicio": max(min(primeros.values()), limite) if primeros else None, "que": contar("que", desde, ahora), "dias": contar(fecha, desde, ahora), "horas": contar("strftime('%H', desde, 'unixepoch', 'localtime')", desde, ahora),
-            "camaras": contar("camara", desde, ahora), "falsas": contar("camara", desde, ahora, 1), "antes": contar("que", antes, momento(dias, reloj)) if completo else None, "antes_desde": antes, "dias_movimiento": min(a["todo"], dias),
+            "camaras": contar("camara", desde, ahora), "falsas": contar("camara", desde, ahora, 1), "antes": contar("que", antes, momento(dias, reloj)) if completo else None, "antes_desde": antes, "lugares": lugares, "dias_movimiento": min(a["todo"], dias),
             "movimiento": {f[0]: [round(f[1]), round(f[2])] for f in historial.hacer(f"SELECT camara, sum(hasta - desde), sum((hasta - desde) * (movimiento > 0)) FROM tramos WHERE camara IN ({','.join('?' * len(nombres))}) AND desde >= ? GROUP BY 1", *nombres, todo)}}
 
 
@@ -362,12 +373,6 @@ def cuadrado(caja, ancho, alto, minimo, veces):
     x0, y0, x1, y1 = caja
     lado = int(min(max(veces * max(x1 - x0, y1 - y0), minimo), alto))
     return int(min(max((x0 + x1 - lado) / 2, 0), ancho - lado)), int(min(max((y0 + y1 - lado) / 2, 0), alto - lado)), lado
-
-
-def en_zonas(zonas, x, y):
-    """(nombres de las zonas que tocan ese punto, si ahí hay que avisar)."""
-    toca = [z for z in zonas if z["desde"] <= x <= z["hasta"] and z["arriba"] <= y <= z["abajo"]]
-    return [z["nombre"] for z in toca], not any(z["tipo"] == "nunca" for z in toca) and (any(z["tipo"] == "solo" for z in toca) or not any(z["tipo"] == "solo" for z in zonas))
 
 
 def cubierto(caja, zonas):
@@ -421,16 +426,34 @@ class Vista(threading.Thread):
         v = ronda.leer_json(f"{ronda.DATOS}/ronda/{s.nombre}/mirando.json")
         return (v[0] + x * v[1], v[2] + y * v[3]) if v else None
 
-    def zonificar(s, o):
-        """Junta por qué zonas pasó y si corresponde avisar: 1 sí, -1 no, None todavía no se sabe."""
-        zonas = zonas_vivas.get(s.nombre)
-        if not zonas:
+    def zonificar(s, o, ahora):
+        """Junta por qué zonas pasó, cuánto se quedó en cada una y si corresponde avisar: 1 fuera del horario general, -1 lo deciden solo los lugares pintados por donde pasó, None todavía no se sabe."""
+        if s.nombre not in pisos_vivos["pintado"]:
             o["avisa"] = 1
         elif p := s.lugar(o["caja"]):
-            nombres, va = en_zonas(zonas, *p)
-            o["zonas"] = o.get("zonas", []) + [n for n in nombres if n not in o.get("zonas", [])]
-            o["dentro"] = o.get("dentro", 0) + va
-            o["avisa"] = 1 if o["dentro"] >= 3 else -1  # tres miradas: un error de un instante no alcanza
+            cuenta = o["que"] not in AUTOS or s.vino(o)  # siempre, no solo sobre lo pintado: llega desde afuera
+            lugar = pisos.en(pisos_vivos, s.nombre, *p)
+            nombre, (antes, seguidas) = lugar["nombre"] if lugar else "", o.get("pisa", ("", 0))
+            o["pisa"] = nombre, seguidas + 1 if nombre == antes else 1
+            if o["pisa"][1] == 3:  # tres miradas seguidas: pasar pegado al límite no alcanza
+                o["afuera"] = o.get("afuera") or not nombre
+                if nombre and nombre not in o.setdefault("zonas", []):
+                    o["zonas"].append(nombre)
+            if o["pisa"][1] >= 3:
+                if o.get("entro", ("",))[0] != nombre:
+                    o["entro"] = nombre, ahora
+                if nombre and cuenta:  # shortcut: si se lo deja de ver SEVA segundos, la cuenta empieza de nuevo
+                    lleva = ahora - (max(o["entro"][1], o["quieto"]) if o["que"] in AUTOS else o["entro"][1])
+                    o.setdefault("estuvo", {})[nombre] = max(o.get("estuvo", {}).get(nombre, 0), round(lleva))
+            o["avisa"] = 1 if o.get("afuera") else -1
+
+    def vino(s, o):
+        """Si un auto se movió desde que se lo ve: el que ya estaba estacionado no cuenta, ni el que se corrió en la imagen porque giró la cámara."""
+        if o.get("giro") != s.giro or "base" not in o:
+            o.update(giro=s.giro, base=o["caja"])
+        elif cerca(o["base"], o["caja"]) > .5:
+            o["vino"] = True
+        return o.get("vino")
 
     def sabido(s, o):
         return any(que == o["que"] and cerca(caja, o["caja"]) < .5 for que, caja in s.sabidos)
@@ -498,6 +521,7 @@ class Vista(threading.Thread):
         """completa: mirar toda la imagen y no solo donde algo se mueve."""
         import cv2
         a = ajustes_vivos
+        s.mov.atenta = s.nombre in a.get("atentas", ())
         s.movidas, girando = s.mov.pasar(cv2.resize(nv12[:s.alto], (320, 180), interpolation=cv2.INTER_AREA), a["sensibilidad"])
         if s.mov.todas:
             s.movido.append((ahora, s.mov.celdas, s.mov.todas))
@@ -524,9 +548,9 @@ class Vista(threading.Thread):
             s.mov.alguien = True  # un auto estacionado no cuenta
         for o in s.seguidor.objetos:
             if o["visto"] == ahora and (o["que"] not in OTROS or s.llego(o, ahora)):
-                s.zonificar(o)
+                s.zonificar(o, ahora)
                 s.anotar(o, color, ahora)
-        s.activos = [{"id": o["id"], "label": "person-verified" if o["nombre"] else o["que"], "nombre": o["nombre"], "firme": o["registrado"], "desde": o["desde"], "stationary": ahora - o["quieto"] > QUIETO,
+        s.activos = [{"id": o["id"], "label": "person-verified" if o["nombre"] else o["que"], "nombre": o["nombre"], "lugar": o.get("entro", ("",))[0], "firme": o["registrado"], "desde": o["desde"], "stationary": ahora - o["quieto"] > QUIETO,
                       "seguridad": round(100 * o["ahora"]), "caja": [o["caja"][0] / s.ancho, o["caja"][1] / s.alto, (o["caja"][2] - o["caja"][0]) / s.ancho, (o["caja"][3] - o["caja"][1]) / s.alto]}
                      for o in s.seguidor.objetos]
 
@@ -562,7 +586,7 @@ class Vista(threading.Thread):
             o["placa"] = o.get("placa", 0) + 1
             if o["placa"] >= 2:
                 o["seguridad"] = max(o["seguridad"], seguro)
-            s.zonificar(o)
+            s.zonificar(o, ahora)
             s.anotar(o, cv2.cvtColor(viejo, cv2.COLOR_YUV2BGR_NV12), ahora, hallado[0])
 
     def anotar(s, o, color, ahora, tomada=None):
@@ -595,7 +619,7 @@ class Vista(threading.Thread):
                 s.historial.hacer("UPDATE eventos SET avisa = ?, zonas = ? WHERE id = ?", en[0], json.dumps(o.get("zonas", []), ensure_ascii=False), o["id"])
             if ahora - o["anotado"] > 5:
                 o["anotado"] = ahora
-                s.historial.hacer("UPDATE eventos SET visto = ?, seguridad = ? WHERE id = ?", ahora, o["seguridad"], o["id"])
+                s.historial.hacer("UPDATE eventos SET visto = ?, seguridad = ?, estuvo = ? WHERE id = ?", ahora, o["seguridad"], json.dumps(o.get("estuvo", {}), ensure_ascii=False), o["id"])
             if o["que"] == "person" and not o["nombre"] and ajustes_vivos["caras"] and o["caras"] < 20 and ahora - o.get("mirada", 0) > 1:
                 o["mirada"] = ahora
                 o["nombre"] = s.caras.mirar(o, color[max(int(y0), 0):int(y1), max(int(x0), 0):int(x1)], ahora)
@@ -607,7 +631,7 @@ class Vista(threading.Thread):
             s.sabidos.append((o["que"], o["caja"]))
         if o["registrado"] and not o.get("cerrado"):
             o["cerrado"] = True
-            s.historial.hacer("UPDATE eventos SET hasta = ?, visto = ?, seguridad = ? WHERE id = ?", o["visto"], o["visto"], o["seguridad"], o["id"])
+            s.historial.hacer("UPDATE eventos SET hasta = ?, visto = ?, seguridad = ?, estuvo = ? WHERE id = ?", o["visto"], o["visto"], o["seguridad"], json.dumps(o.get("estuvo", {}), ensure_ascii=False), o["id"])
 
     def jpg(s, alto=0, marcas=False, calidad=80):
         import cv2, numpy as np
@@ -657,9 +681,11 @@ def recorrer(vistas, ahora):
 
 def turnos():
     """Una imagen por vez entre todas las cámaras: primero donde recién encontró algo, después la que espera hace más."""
+    recorrida = None
     while True:
         try:
-            v = recorrer(list(todas.values()), time.time()) or min((v for v in list(todas.values()) if v.pedido), key=lambda v: (time.time() - v.hallo > 12, v.preguntado), default=None)
+            recorrida = None if recorrida else recorrer(list(todas.values()), time.time())  # nunca dos seguidas: con muchas cámaras no dejaría lugar para lo que se mueve
+            v = recorrida or min((v for v in list(todas.values()) if v.pedido), key=lambda v: (time.time() - v.hallo > 12, v.preguntado), default=None)
             if not v or not preguntar(v) or time.time() - mirada.falla[0] < 20:
                 time.sleep(.2)
         except Exception as x:
@@ -918,11 +944,11 @@ def pasados(historial, camara, tope):
 
 
 def limpiar(historial):
-    global ajustes_vivos, zonas_vivas
+    global ajustes_vivos, pisos_vivos
     vuelta = 0
     while True:
         try:
-            ajustes_vivos, zonas_vivas = a, _ = ajustes(), camaras.leer(ZONAS)
+            ajustes_vivos, pisos_vivos = a, _ = ajustes(), pisos.leer()
             if vuelta % 60 == 0:
                 ahora, eventos, guardados = time.time(), {}, {}
                 for g in historial.hacer("SELECT camara, desde, hasta FROM guardados"):
@@ -1418,6 +1444,12 @@ def probar():
             m.pasar(base, 30)
             assert m.ignora().any() != alguien and m.ignora().mean() < .3
             assert any([hojas() for _ in range(4)]) == alguien and max(len(hojas(True)) for _ in range(4)) == 1 + alguien, alguien  # se acuerda, salvo que ahí hubiera alguien
+        [hojas() for _ in range(20 * CADA)]  # que se asiente lo último que apareció
+        assert not any([hojas() for _ in range(4)])
+        m.atenta = True
+        assert any([hojas() for _ in range(4)]) and not m.ignora().any()  # apagado: atiende todo
+        m.atenta = False
+        assert not any([hojas() for _ in range(4)])  # y no perdió lo aprendido
         m.vista[3] -= m.DURA
         m.habitual[:] = 0
         assert any([hojas() for _ in range(4)])  # un día sin moverse: se olvidó
@@ -1446,27 +1478,43 @@ def probar():
         assert not Movimiento(False, tmp + "/h.npz").vista[3].any()
     assert cuadrado((0, 0, 50, 50), 1280, 720, 320, 1.6) == (0, 0, 320) and cuadrado((1200, 600, 1280, 720), 1280, 720, 320, 1.6) == (960, 400, 320)
     assert cuadrado((0, 0, 1280, 720), 1280, 720, 320, 1.6)[2] == 720
-    z = lambda n, a, b, tipo: {"nombre": n, "desde": a, "hasta": b, "arriba": 0, "abajo": 1, "tipo": tipo}
-    porton, vereda = z("Portón", 0, .5, "solo"), z("Vereda", .4, 1, "nunca")
-    assert en_zonas([porton, vereda], .2, .5) == (["Portón"], True) and en_zonas([porton, vereda], .45, .5) == (["Portón", "Vereda"], False)
-    assert en_zonas([porton], .8, .5) == ([], False) and en_zonas([vereda], .2, .5) == ([], True)
     v, leer = Vista("fija", "x", {"ancho": 100, "alto": 100, "ruta": "", "dos_lentes": False}, None, None), ronda.leer_json
-    zonas_vivas["fija"], o = [porton], {"caja": (60, 0, 80, 50)}
-    v.zonificar(o)
-    assert o["avisa"] == -1 and v.lugar(o["caja"]) == (.7, .5)
-    o["caja"] = (0, 0, 20, 50)
-    v.zonificar(o), v.zonificar(o)
-    assert o["avisa"] == -1 and o["zonas"] == ["Portón"]
-    v.zonificar(o)
-    assert o["avisa"] == 1
+    fila = "A" * 64 + "B" * 48 + "." * 48  # a la izquierda restringido, al medio público, a la derecha sin pintar
+    pisos_vivos.update(lugares=pisos.INICIALES, pintado={"fija": fila * pisos.ALTO})
+    pisa = lambda o, x, veces: [o.update(caja=(x, 0, x + 10, 50)) or v.zonificar(o, next(reloj)) or (o["avisa"], len(o.get("zonas", []))) for _ in range(veces)]
+    reloj, uno = iter(range(1000)), lambda que="person": {"que": que, "quieto": 0}
+    assert v.lugar((60, 0, 80, 50)) == (.7, .5)
+    o = uno()
+    assert pisa(o, 80, 3) == [(-1, 0), (-1, 0), (1, 0)]  # sin pintar: valen los avisos de siempre
+    o = uno()
+    assert pisa(o, 50, 3)[-1] == (-1, 1) and pisa(o, 10, 2)[-1] == (-1, 1) and pisa(o, 50, 1) and pisa(o, 10, 3)[-1] == (-1, 2) and o["zonas"] == ["Lugar público", "Lugar restringido"], o  # en orden, y pisar el límite un instante no cuenta
+    o = uno()
+    pisa(o, 50, 13), pisa(o, 10, 1), pisa(o, 50, 10)
+    assert o["estuvo"] == {"Lugar público": 21}  # pisar el límite un instante no corta la cuenta
+    pisa(o, 10, 5), pisa(o, 80, 9), pisa(o, 50, 5)
+    assert o["estuvo"] == {"Lugar público": 21, "Lugar restringido": 2}, o  # volver no suma: vale la vez que más se quedó
+    pisa(o, 10, 2)
+    assert o["entro"][0] == "Lugar público"  # el nombre que se muestra tampoco salta por pisar el límite
+    o = uno("car")
+    pisa(o, 50, 30)
+    assert "estuvo" not in o and o["zonas"] == ["Lugar público"]  # ya estaba estacionado
+    v.giro = 5
+    pisa(o, 100, 10)
+    assert "estuvo" not in o  # giró la cámara
+    pisa(o, 10, 3)
+    o["quieto"] = next(reloj)
+    pisa(o, 10, 20)
+    assert o["estuvo"] == {"Lugar restringido": 20}, o  # cuenta desde que se detuvo
+    v.giro = 0
     v.c["ruta"], ronda.CAMARAS["fija"], o = "/x", {}, {"caja": (60, 0, 80, 50)}
     ronda.leer_json = lambda r: None
-    v.zonificar(o)
+    v.zonificar(o, 0)
     assert "avisa" not in o and v.lugar(o["caja"]) is None  # está girando: no se sabe
     ronda.leer_json = lambda r: [.2, .1, .5, .5]
     assert [round(k, 3) for k in v.lugar(o["caja"])] == [.27, .75]
     ronda.leer_json = leer
-    del zonas_vivas["fija"], ronda.CAMARAS["fija"]
+    pisos_vivos["pintado"].clear()
+    del ronda.CAMARAS["fija"]
     v, nv, ids = Vista("x", "x", {"ancho": 640, "alto": 360}, None, None), np.zeros((540, 640), np.uint8), []
     v.anotar = lambda o, *_: ids.append((o["id"], o["placa"]))
     gato = lambda *_: [("cat", .6, (.25, .25, .75, .75)), ("dog", .2, (0, 0, 1, 1))]
@@ -1705,6 +1753,8 @@ def probar():
         anota((cuando(27, 23, 59), "c", "person", 0), (cuando(28, 0, 1), "c", "dog", 0), (cuando(28, 0, 2), "c", "person", 1), (cuando(29, 0), "z", "person", 0), (cuando(29, 11), "z", "ladrido", 0))
         r = ver()
         assert r["dias"] == {"2026-12-27": 1, "2026-12-28": 1, "2026-12-29": 2} and r["horas"] == {"00": 2, "11": 1, "23": 1} and r["que"] == {"dog": 1, "ladrido": 1, "person": 2} and r["camaras"] == {"c": 2, "z": 2} and r["falsas"] == {"c": 1}
+        h.hacer("UPDATE eventos SET zonas = ?", '["Patio", "Vereda"]')
+        assert ver()["lugares"] == {z: {"2026-12-27": 1, "2026-12-29": 1} for z in ("Patio", "Vereda")} and list(ver("z")["lugares"]["Patio"]) == ["2026-12-29"] and not r["lugares"]  # ni la descartada ni el perro
         assert r["antes"] is None and r["inicio"] == cuando(27, 23, 59) and r["desde"] == cuando(23, 0)
         assert ver("c")["dias"] == {"2026-12-27": 1, "2026-12-28": 1} and not ver("z")["falsas"] and ver(dias=1)["horas"] == {"00": 1, "11": 1}
         assert ver(dias=1)["antes"] is None and ver("c", 1)["antes"] == {"dog": 1} and ver("c", 1, cuando(29, 0) + 30)["antes"] == {}  # z es más nueva; se compara hasta la misma hora
@@ -1727,6 +1777,9 @@ def probar():
     f = para_go2rtc(unas, {"H": "1.2.3.4", "C": "a@b", "U": "pepe"})["streams"]
     assert f["camara1"][0] == "rtsp://admin:a%40b@1.2.3.4:554/live/ch00_0" and list(f) == ["camara1", "camara1_vivo", "camara2_habla", "camara2_doble", "camara2", "camara2_fija"] and "user=pepe_password=a%40b" in f["camara2_doble"][0] and "scale_vaapi=1536:864:" in f["camara2_fija"][0]
     assert {n: v[0] for n, v in vistas(unas).items()} == {"camara1": "A", "camara2": "B móvil", "camara2_fija": "B fija"}
+    dos = para_go2rtc({"camara6": {**unas["camara2"], "video_fija": "", **camaras.modelos()["IPC_GK7201V200_G6-WEQ_S38"]}}, {"H": "1.2.3.4", "C": "x", "U": "pepe"})["streams"]
+    assert "channel=0" in dos["camara6_doble"][0] and "channel=1" in dos["camara6_otra"][0] and "camara6_otra -vf scale" in dos["camara6_fija"][0] and "camara6_doble -vf scale" in dos["camara6"][0]
+    assert "camara2_doble -vf crop=iw:ih/2:0:ih/2,scale" in f["camara2"][0] and "camara2_doble -vf crop=iw:ih/2:0:0,scale" in f["camara2_fija"][0]
     telefono = {**camaras.GENERAL, **camaras.modelos()["telefono"], "titulo": "T"}
     assert para_go2rtc({"camara5": telefono}, {})["streams"]["camara5"] == [] and not responde(telefono)
     muda = para_go2rtc({"camara1": {**unas["camara1"], "sonido": False}}, {"H": "1.2.3.4", "C": "x"})["streams"]
@@ -1790,7 +1843,7 @@ def probar_hablar(unas, f):
     assert not pedidos  # nada de eso llegó a la cámara
 
 
-ajustes_vivos, zonas_vivas, todas, arranque, hablando = dict(AJUSTES), {}, {}, [0], {}
+ajustes_vivos, pisos_vivos, todas, arranque, hablando = dict(AJUSTES), {"lugares": [], "pintado": {}}, {}, [0], {}
 if __name__ == "__main__":
     if sys.argv[1:] == ["probar"]:
         probar()
@@ -1799,7 +1852,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     for d in ("fotos", "clips"):
         os.makedirs(f"{DATOS}/{d}", exist_ok=True)
-    zonas_vivas = camaras.leer(ZONAS)
+    pisos_vivos = pisos.leer()
     ajustes_vivos, historial, caras, mando = ajustes(), Historial(DATOS + "/historial.db"), Caras(), Mando()
     threading.Thread(target=cuidar_go2rtc, daemon=True).start()
     time.sleep(2)

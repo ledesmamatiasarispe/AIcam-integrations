@@ -6,7 +6,7 @@ import getpass, os, re, subprocess, sys, time
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
-import camaras, ronda
+import camaras, dvrip, ronda
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATOS = RAIZ + "/avisos-datos"
@@ -35,6 +35,17 @@ def buscar(host, usuario, clave):
             fallo = "no aceptó el usuario o la clave" if x.code in (400, 401, 403) else fallo
         except OSError:
             pass
+    try:  # las que no hablan ONVIF
+        with dvrip.Sesion(host, usuario, clave) as s:
+            modelo = s.pedir(1020, {"Name": "SystemInfo"})["SystemInfo"]["DeviceModel"]
+    except PermissionError:
+        fallo = "no aceptó el usuario o la clave"
+    except (OSError, KeyError, ValueError):
+        pass
+    else:
+        if modelo in camaras.modelos(DATOS):
+            return modelo, 34567
+        raise SystemExit(f"La cámara es del modelo {modelo}, que no habla ONVIF y todavía no se conoce. No se cambió nada.")
     raise SystemExit(f"La cámara {fallo}. No se cambió nada.")
 
 

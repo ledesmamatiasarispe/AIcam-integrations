@@ -68,7 +68,7 @@ def quitar_de(usuario):
         camaras.guardar(ARCHIVO, {i: n for i, n in camaras.leer(ARCHIVO).items() if n["usuario"] != usuario})
 
 
-def mandar(titulo, texto, ir="/", solo=None):
+def mandar(titulo, texto, ir="/", solo=None, nivel="fuerte"):
     """Lo manda a todos los aparatos anotados. Devuelve a cuántos llegó. Los que ya no existen se quitan solos."""
     todos, bien = {i: n for i, n in camaras.leer(ARCHIVO).items() if solo in (None, i)}, 0
     if not todos:
@@ -76,7 +76,7 @@ def mandar(titulo, texto, ir="/", solo=None):
     from pywebpush import WebPushException, webpush
     for i, n in todos.items():
         try:
-            webpush(n["sub"], json.dumps({"titulo": titulo, "texto": texto, "ir": ir}), clave(), {"sub": "mailto:avisos@example.com"}, ttl=3600, timeout=10, headers={"Urgency": "high"})
+            webpush(n["sub"], json.dumps({"titulo": titulo, "texto": texto, "ir": ir, "nivel": nivel}), clave(), {"sub": "mailto:avisos@example.com"}, ttl=3600, timeout=10, headers={"Urgency": "high"})
             bien += 1
         except WebPushException as x:
             if x.response is not None and x.response.status_code in (404, 410):
@@ -124,7 +124,7 @@ def probar():
         sub = {"endpoint": f"http://127.0.0.1:{h.server_port}/x", "keys": {"p256dh": b64(suya.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)), "auth": b64(secreto)}}
         anotar("ana", sub, ""), anotar("ana", sub, "")
         assert len(camaras.leer(ARCHIVO)) == 1 and mandar("Título", "Texto", "/x") == 1
-        assert json.loads(http_ece.decrypt(llego[0][1], private_key=suya, auth_secret=secreto)) == {"titulo": "Título", "texto": "Texto", "ir": "/x"} and llego[0][0]["Authorization"].startswith("vapid") and b"Texto" not in llego[0][1]
+        assert json.loads(http_ece.decrypt(llego[0][1], private_key=suya, auth_secret=secreto)) == {"titulo": "Título", "texto": "Texto", "ir": "/x", "nivel": "fuerte"} and llego[0][0]["Authorization"].startswith("vapid") and b"Texto" not in llego[0][1]
         otro = anotar("beto", {**sub, "endpoint": sub["endpoint"] + "2"}, "")
         quitar_de("ana")
         assert list(camaras.leer(ARCHIVO)) == [otro]

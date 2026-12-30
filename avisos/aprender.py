@@ -18,6 +18,9 @@ LUZ = ("de día", "de noche, en blanco y negro")
 cuenta, ubicada, referencias = {}, {}, {}  # del programa ronda: miradas seguidas iguales de cada lugar; dónde quedó cada cámara que gira; y los puntos de cada imagen de referencia
 
 
+confirmados = []  # las detecciones que alguien confirmó recién: a su lugar se le termina la pausa entre avisos
+
+
 def hacer(orden, *datos):
     """Una consulta falla en silencio y devuelve nada: que esto ande mal no puede frenar los avisos ni el historial."""
     lee = orden.startswith("SELECT")
@@ -31,6 +34,8 @@ def hacer(orden, *datos):
                     CREATE TABLE IF NOT EXISTS marcas(id TEXT PRIMARY KEY, camara TEXT, que TEXT, es TEXT, nombre TEXT, hora REAL, foto BLOB, v BLOB, seguridad REAL, nota TEXT, descartada INTEGER);
                     CREATE TABLE IF NOT EXISTS miradas(id TEXT PRIMARY KEY, hora REAL, clip REAL, placa REAL);
                     CREATE TABLE IF NOT EXISTS avisados(id TEXT PRIMARY KEY, hora REAL);
+                    CREATE TABLE IF NOT EXISTS sin_confirmar(id TEXT PRIMARY KEY, titulo TEXT, texto TEXT, desde REAL, ultimo REAL, veces INTEGER);
+                    CREATE TABLE IF NOT EXISTS mandados(n INTEGER PRIMARY KEY AUTOINCREMENT, hora REAL, titulo TEXT, texto TEXT, ir TEXT, nivel TEXT);
                     CREATE TABLE IF NOT EXISTS lugares(id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT, camara TEXT, area TEXT, estados TEXT, avisa TEXT DEFAULT '', donde TEXT, estado TEXT DEFAULT '', desde REAL, ahora TEXT DEFAULT '', seguro REAL, mirado REAL, porque TEXT DEFAULT '');
                     CREATE TABLE IF NOT EXISTS vistas(id INTEGER PRIMARY KEY AUTOINCREMENT, lugar INTEGER, noche INTEGER, x REAL DEFAULT 0, y REAL DEFAULT 0, foto BLOB);
                     CREATE TABLE IF NOT EXISTS muestras(id INTEGER PRIMARY KEY AUTOINCREMENT, lugar INTEGER, estado TEXT, hora REAL, foto BLOB, v BLOB, noche INTEGER, mal TEXT);

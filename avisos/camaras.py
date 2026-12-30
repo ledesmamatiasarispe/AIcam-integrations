@@ -10,10 +10,11 @@ DATOS = "/datos"
 # que tarda en frenar. demora: segundos de atraso del video. puntos: si guarda posiciones. reves: gira al revés. lente: f, k1 y k2 medidos (ver
 # panorama.py) y cuánto confiar en ellos, o None si hay que medirlo. giro: radianes de tope a tope. dos_lentes: manda dos vistas apiladas, la fija arriba.
 # sonido y avisa: en falso, esa cámara se graba muda y no manda avisos al teléfono. tope_gb: lo máximo que ocupan sus grabaciones; 0, sin tope propio.
+# video_fija: por dónde manda la vista fija, si no viene apilada con la otra. dvrip: no habla ONVIF y se mueve por otro camino (ver dvrip.py).
 # telefono: es un teléfono con la aplicación, que manda él su video: no tiene dirección, clave ni puerto.
 # habla: por dónde se le manda la voz al parlante, [códec, dirección], o None si no tiene parlante.
 GENERAL = dict(ancho=1280, alto=720, ruta="/onvif/ptz_service", perfil="", onvif=8899, demora=4, base=0, vel=300, velv=300, puntos=False, reves=False,
-               dos_lentes=False, sonido=True, avisa=True, tope_gb=0, telefono=False, habla=None, lente=None, entrada="-rtsp_transport tcp -timeout 10000000 -analyzeduration 15000000 -probesize 20000000")
+               dos_lentes=False, video_fija="", dvrip=False, sonido=True, avisa=True, tope_gb=0, telefono=False, habla=None, lente=None, entrada="-rtsp_transport tcp -timeout 10000000 -analyzeduration 15000000 -probesize 20000000")
 
 
 def leer(ruta):

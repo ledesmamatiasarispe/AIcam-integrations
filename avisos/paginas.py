@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from urllib.error import HTTPError
 from urllib.parse import parse_qsl, quote, urlencode
 from urllib.request import Request, urlopen
-import aprender, buscar, oido, opinion, ronda
+import aprender, buscar, oido, opinion, pisos, ronda
 from ingreso import PERMISOS
 from marco import acceso, ajustes, cartel, llave, manda, marco, opciones
 from motor import OTROS
@@ -79,7 +79,7 @@ def aviso(e):
         return "Los animales y los vehículos no avisan, salvo que los hayas pedido en Avisarme si aparece. No hay registro de que se haya mandado un aviso."
     if e.get("avisa") is None:
         return "No quedó registrado si por el lugar correspondía avisar, ni si se mandó un aviso."
-    return ("Por el lugar donde estaba, correspondía avisar. También cuentan el horario, la segunda mirada y los demás ajustes de avisos." if e["avisa"] else "Por el lugar donde estaba, no correspondía avisar.") + " No hay registro de que se haya mandado un aviso."
+    return ("Por el lugar donde estaba, correspondía avisar. También cuentan el horario, la segunda mirada y los demás ajustes de avisos." if e["avisa"] else "Pasó solo por lugares pintados: avisa si en alguno no podía haber gente a esa hora y la segunda mirada confirmó que era una persona." if e.get("zonas") else "Por el lugar donde estaba, no correspondía avisar.") + " No hay registro de que se haya mandado un aviso."
 
 
 def fecha(t):
@@ -115,14 +115,16 @@ def camaras_en_vivo(q, modo="horario", hasta=None):
         ultimo = f'<a href="/historial/ver?{urlencode({"id": e["id"]})}">Lo último: {html.escape(contar(e, titulos()))} {dia_en_palabras(datetime.fromtimestamp(e["start_time"])).split(",")[0]}</a>'
     faltan = motor("filtros")["sinver"]
     faltan = f'<p class="ultimo"><a href="/historial?sinver=1">{faltan} {"alerta" if faltan == 1 else "alertas"} sin ver</a></p>' if faltan else ""
+    pendientes = "".join(f'<li><a href="/historial/ver?{urlencode({"id": p["id"]})}">{html.escape(p["titulo"])}, a las {datetime.fromtimestamp(p["desde"]):%H:%M}</a></li>' for p in aprender.hacer("SELECT * FROM sin_confirmar ORDER BY desde DESC")) if manda() else ""
+    pendientes = f'<section class="tarjeta"><h2>Avisos sin confirmar</h2><ul class="lista">{pendientes}</ul></section>' if pendientes else ""
     botones = "".join(f'<button class="segundo" name="modo" value="{k}" aria-pressed="{str(k == modo).lower()}">{t}</button>' for k, (t, _) in MODOS.items())
     dice = f"Estás en casa: no avisa. Vuelve solo a los horarios a las {datetime.fromtimestamp(hasta):%H:%M}." if modo == "casa" and hasta else MODOS[modo][1] if modo else ""
     modos = f"""<section class="tarjeta"><h2>Avisos</h2><p role="status" class="{"mensaje" if "hecho" in q else ""}">{dice if modo else 'Los avisos están apagados.' + ' Se prenden en <a href="/avisos/">Avisos y horarios</a>.' * manda()}</p>{f'<form method="post" class="botones">{botones}</form>' if modo and manda() else ""}</section>"""
     lugares = "".join(f'<li><a href="/lugares/ver?id={l["id"]}">{html.escape(l["nombre"])}: {html.escape(aprender.como_esta(l, time.time()))}</a></li>' for l in aprender.como_dict("SELECT * FROM lugares ORDER BY nombre"))
     lugares = f'<section class="tarjeta"><h2>Lugares</h2><ul class="lista">{lugares}</ul></section>' if lugares else ""
-    lista = "".join(f"""<li data-camara="{n}"{"" if c["bien"] else ' class="caida"'}><a href="/camara?{urlencode({"c": n})}"><img class="video" alt="" width="640" height="360"><h2>{html.escape(c["titulo"])}</h2></a>
+    lista = "".join(f"""<li data-camara="{n}"{"" if c["bien"] else ' class="caida"'}><a href="/camara?{urlencode({"c": n})}"><span class="cuadro"><img class="video" alt="" width="640" height="360"><span class="marcas" aria-hidden="true"></span></span><h2>{html.escape(c["titulo"])}</h2></a>
 <p class="ve">Cargando…</p><p class="ayuda ronda"></p></li>""" for n, c in todas.items() if not c.get("apagada"))
-    return marco("Cámaras", f'<p class="ayuda" id="salud"></p>{modos}<p class="ultimo">{ultimo or "Todavía no hay alertas."}</p>{faltan}{lugares}<ul class="camaras">{lista}</ul><script type="module" src="/avisos/camaras.js"></script>', "/",
+    return marco("Cámaras", f'<p class="ayuda" id="salud"></p>{pendientes}{modos}<p class="ultimo">{ultimo or "Todavía no hay alertas."}</p>{faltan}{lugares}{llave("recuadros", "recuadros", "Mostrar recuadros en lo que ve la IA", False)}<ul class="camaras">{lista}</ul><script type="module" src="/avisos/camaras.js"></script>', "/",
                  h1='<span role="status" id="casa">Cámaras</span>')
 
 
@@ -252,7 +254,7 @@ def historial(q):
     return marco("Historial", f"""<p role="status" class="mensaje">{"Listo, quedó todo como visto." if q.get("hecho") == "vistos" else ""}</p><p class="botones">{accesos}</p>{buscador()}<details class="filtro"><summary>Filtrar{html.escape(": " + ", ".join(filtrado)) if filtrado else ""}</summary><form>
 <div class="fila"><label for="camara">Cámara</label><select id="camara" name="camara">{opciones([("", "Todas"), *camaras.items()], camara)}</select></div>
 <div class="fila"><label for="que">Qué se vio</label><select id="que" name="que">{opciones([("", "Alertas: personas, ruidos fuertes y voces"), ("todo", "Todo, también lo que no es alerta"), *((k, v) for k, v in QUE.items() if k not in OTROS or k == que or k in hay.get("tipos", []))], que)}</select></div>
-{elegir("quien", "Nombre reconocido", "Cualquiera", hay["nombres"], quien)}{elegir("zona", "Zona", "Todas", hay["zonas"], zona)}
+{elegir("quien", "Nombre reconocido", "Cualquiera", hay["nombres"], quien)}{elegir("zona", "Lugar pintado", "Todos", hay["zonas"], zona)}
 <div class="fila"><label for="dia">Día (vacío: todos)</label><input type="date" id="dia" name="dia" value="{dia.strftime("%Y-%m-%d") if dia else ""}"></div>
 <div class="fila"><label for="de">Desde qué hora del día</label><input type="time" id="de" name="de" value="{de}"></div>
 <div class="fila"><label for="a">Hasta qué hora del día</label><input type="time" id="a" name="a" value="{a}"></div>
@@ -337,6 +339,12 @@ def estadisticas(q):
     def movido(n):
         grabado, con = d["movimiento"].get(n, (0, 0))
         return "no se puede saber" if not d["dias_movimiento"] else "sin grabación" if not grabado else "menos de 1 %" if 0 < con / grabado < .01 else f"{con / grabado * 100:.0f} %"
+    lugares = sorted(d["lugares"].items(), key=lambda x: -sum(x[1].values()))
+    por_lugar = tabla(f"Personas por lugar, {cuando}{donde}", ("Lugar", "Personas"), [(n, ir(zona=n, que="person"), sum(v.values())) for n, v in lugares])
+    if lugares and len(por_dia) > 1:
+        por_lugar += datos("Por lugar y por día", f"Personas por lugar y por día{donde}", ("Día", *(n for n, _ in lugares)), [(corto(x), "", *(v.get(f"{x:%Y-%m-%d}", 0) for _, v in lugares)) for x, _ in por_dia])
+    cuerpo += f"""<section class="tarjeta"><h2>Personas por lugar del piso</h2>{por_lugar if lugares else f'<p class="vacio">No se vio a nadie en un lugar pintado {cuando}.</p>'}
+<p class="ayuda">Cuenta cada vez que se vio a alguien pisar ahí. La misma persona suma de nuevo si vuelve, y quien pasó por dos lugares suma en los dos. Los lugares se pintan en Ajustes, Lugares del piso.</p></section>"""
     rato = "hoy" if dias == 1 or not d["dias_movimiento"] else "último día" if d["dias_movimiento"] == 1 else f"últimos {d['dias_movimiento']} días"
     cuerpo += f"""<section class="tarjeta"><h2>Cómo anda el sistema</h2><p class="ayuda">Mucho movimiento con pocas detecciones, o muchas descartadas, puede ser una rama, una sombra o un bicho en la lente.{f" El movimiento se cuenta solo en ese rato, {rato}, porque lo que se grabó antes sin movimiento ya se borró." if d["dias_movimiento"] < dias else ""}</p>
 {tabla("Movimiento y detecciones descartadas por cámara", ("Cámara", f"Tiempo con movimiento, {rato}", f"Falsas, {cuando.removeprefix('en los ')}"), [(camaras.get(n, n), ir(camara=n, descartadas="on") if d["falsas"].get(n) and n in camaras else "", movido(n), d["falsas"].get(n, 0)) for n in lista])}</section>"""
@@ -372,7 +380,7 @@ def tramo(e):
     return {"camara": e["camera"], "desde": desde, "hasta": min(round((e["end_time"] or time.time()) + 5), desde + 1800)}
 
 
-HECHO = {"guardar": "Guardada. No se borra sola, pase el tiempo que pase.", "soltar": "Ya no está guardada. Se borra cuando cumpla su plazo.",
+HECHO = {"confirmar": "Confirmado. Ese aviso no se repite más, y si entra alguien de nuevo avisa enseguida.", "guardar": "Guardada. No se borra sola, pase el tiempo que pase.", "soltar": "Ya no está guardada. Se borra cuando cumpla su plazo.",
          "falsa": "Anotado: era una falsa alarma. Si se repite algo muy parecido en esta cámara, los dos modelos van a pedir más seguridad.", "falsa-sonido": "Anotado: era una falsa alarma. Con tres en esta cámara, ese sonido va a necesitar más seguridad para avisar. En el Historial queda igual.",
          "falsa-grave": "Anotado: era una falsa alarma. Los avisos de este sonido no cambian: con algo así es mejor que sobre un aviso.", "real": "Anotado: era de verdad.", "otra": "Anotado: se había confundido.", "nombre": "Anotado. Con tres ejemplos en esta cámara, las muy parecidas van a salir con ese nombre.", "sin-nombre": "Le saqué el nombre.", "borrar": "Borrado: ya no aprende de esta."}
 
@@ -486,13 +494,14 @@ def ver(q):
     siguiente = f'<a class="boton segundo" href="/historial/ver?{html.escape(urlencode({"id": siguiente["id"], **({"v": v} if v else {})}))}">Siguiente sin ver</a>' if siguiente else ""
     rato = urlencode(tramo(e))
     c = motor(f"conserva/{e['camera']}?" + urlencode({k: v for k, v in tramo(e).items() if k != "camara"}))
-    porque = [razon(e), "No quedó registrado si una segunda mirada lo confirmó." if e["label"] == "person" and e["data"]["description"] is None else "", f"Zona: {', '.join(e['zonas'])}." if e.get("zonas") else "", aviso(e),
+    porque = [razon(e), "No quedó registrado si una segunda mirada lo confirmó." if e["label"] == "person" and e["data"]["description"] is None else "", f"Pasó por: {', después '.join(e['zonas'])}." if e.get("zonas") else "", aviso(e),
               "" if e["guardado"] else f"Esta entrada del historial se conserva {c['dias']} día{'s' * (c['dias'] != 1)}{', hasta el ' + fecha(e['end_time'] + 86400 * c['dias']) if e['end_time'] else ' desde que termine'}.", conserva(c)]
     porque = "".join(f"<p>{html.escape(p)}</p>" for p in porque if p)
     d = datetime.fromtimestamp(e["start_time"])
     entera = urlencode({"camara": e["camera"], "dia": f"{d:%Y-%m-%d}", "hora": f"{d:%H:%M}"})
     boton = lambda accion, texto: f'<button class="segundo" name="accion" value="{accion}">{texto}</button>'
     caso = next((g["caso"] for g in motor("guardados") if g["evento"] == e["id"]), None) if e["guardado"] and manda() else None
+    confirmar = '<section class="tarjeta"><h2>Falta confirmar este aviso</h2><p>Se repite hasta que alguien toque el botón.</p><form method="post"><button name="accion" value="confirmar">Confirmar que lo vi</button></form></section>' if manda() and aprender.hacer("SELECT 1 FROM sin_confirmar WHERE id = ?", e["id"]) else ""
     botones = f"""<form method="post" class="botones">{boton("soltar", "Ya no guardar para siempre") if e["guardado"] else boton("guardar", "Guardar para siempre")}</form><section class="tarjeta"><h2>¿Acertó?</h2>{opinar(e)}</section>""" if manda() else ""
     foto = f'<img class="video" src="/api/events/{e["id"]}/snapshot.jpg?{e.get("foto") or ""}" alt="Foto del momento de la detección" width="1280" height="720">'
     que = ", ".join(filter(None, (QUE.get(e["label"], e["label"]), seguridad(e))))
@@ -500,7 +509,7 @@ def ver(q):
         x0, y0, x1, y1 = (v * 100 for v in e["caja"])
         cuando = f"Es la imagen exacta de las {datetime.fromtimestamp(e['foto']):%H:%M:%S}, cuando mejor se vio. " if e.get("foto") else ""
         foto = f'<p>{cuando}El recuadro marca lo que la IA tomó como {html.escape(QUE.get(e["label"], e["label"]).lower())}: {lugar(e["caja"])}.</p><div class="cuadro">{foto}<div class="recuadro{" bajo" if y0 < 12 else ""}{" derecha" if x0 > 65 else ""}" aria-hidden="true" style="left:{x0:.2f}%;top:{y0:.2f}%;width:{x1 - x0:.2f}%;height:{y1 - y0:.2f}%"><span>{html.escape(que)}</span></div></div>'
-    return marco("Detección", f"""<p role="status" class="mensaje">{dicho(q.get("hecho"))}</p><p class="ve">{html.escape(contar(e, camaras))}</p><p class="ayuda">{dia_en_palabras(d)}.</p>
+    return marco("Detección", f"""<p role="status" class="mensaje">{dicho(q.get("hecho"))}</p><p class="ve">{html.escape(contar(e, camaras))}</p><p class="ayuda">{dia_en_palabras(d)}.</p>{confirmar}
 <section class="tarjeta"><h2>{"Qué se detectó" if e.get("caja") else "Foto"}</h2>{foto}</section>
 <video class="video" id="video" controls playsinline preload="auto" aria-label="Video de la detección" src="/clip?{html.escape(rato)}"></video><p role="status" id="aviso"></p>
 <p class="botones"><button type="button" id="reproducir">Reproducir con sonido</button><a class="boton" href="/clip?{html.escape(rato)}&amp;bajar=1" download>Descargar el video</a><a class="boton segundo" href="/grabaciones?{html.escape(entera)}">Ver qué pasó antes y después</a>{siguiente}</p>
@@ -565,6 +574,12 @@ def un_area(q):
     return [x0, x1, y0, y1] if 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1 else None
 
 
+def las_partes(fijas):
+    """Las partes con palabras, y lo pintado del piso en las cámaras que no giran: {clave: (texto, izquierda, derecha, arriba, abajo)}."""
+    p = pisos.leer()
+    return {**PARTES, **{f"{n}:{lugar['id']}": (f"Alrededor de {lugar['nombre']}, de {titulo}", *lados) for n, titulo in fijas.items() for lugar, *lados in pisos.cajas(p, n)}}
+
+
 def movimiento(q):
     """En qué momentos se movió algo en una parte de la imagen."""
     todas = motor("estado")["camaras"]
@@ -572,8 +587,7 @@ def movimiento(q):
     if not fijas:
         return cartel("Buscar movimiento", "Hace falta una cámara que no gire.")
     camara = q.get("camara") if q.get("camara") in fijas else next(iter(fijas))
-    zonas = {n: zs for n, zs in ronda.leer_json("/datos/zonas.json", {}).items() if n in fijas}
-    partes = {**PARTES, **{f"{n}:{i}": (f"Zona {z['nombre']}, de {fijas[n]}", *(z[k] for k in ("desde", "hasta", "arriba", "abajo"))) for n, zs in zonas.items() for i, z in enumerate(zs)}}
+    partes = las_partes(fijas)
     area = un_area(q)
     parte = "area" if q.get("parte") == "area" and area else q.get("parte") if q.get("parte") in partes else "todo"
     if ":" in parte:
@@ -737,6 +751,9 @@ def pedido(ruta, q, uno):
     if ruta == "/historial/ver":
         i = q.get("id", "-")
         e = motor("events?" + urlencode({"id": i}))[0]
+        if accion == "confirmar":
+            aprender.hacer("DELETE FROM sin_confirmar WHERE id = ?", i)
+            aprender.confirmados.append(i)
         guardar = lambda: mandar("guardados", {**tramo(e), "nombre": QUE.get(e["label"], ""), "evento": i})["id"]
         if accion == "caso":
             return al_caso(uno, guardar)
@@ -875,22 +892,30 @@ def probar():
     vieja = {**e, "descartada": False, "avisa": None, "zonas": [], "end_time": None, "data": {"top_score": None, "description": None}}
     assert razon(vieja) == "Se guardó porque se reconoció una persona." and "No quedó registrado si por" in aviso(vieja)
     assert razon({**vieja, "label": "grito", "guardado": True, "data": {"top_score": .62, "description": None}}) == "Se guardó porque se oyó algo parecido a un grito, con 62 % de seguridad. Está guardada para siempre."
-    assert ", correspondía avisar" in aviso(si) and ", no correspondía avisar" in aviso({**si, "avisa": False}) and all("No hay registro" in aviso({**si, "label": q}) for q in ("person", "car", "grito"))
+    assert "lugares pintados" in aviso({**si, "avisa": False}) and ", correspondía avisar" in aviso(si) and ", no correspondía avisar" in aviso({**si, "avisa": False, "zonas": []}) and all("No hay registro" in aviso({**si, "label": q}) for q in ("person", "car", "grito"))
     assert "nunca avisa" in aviso({**si, "label": "truck"}) and set(UNO) | set(oido.SONIDOS) == set(QUE)
     assert conserva(rato) == f"Del video se conserva: las partes con movimiento, hasta el {fecha(luego)}; las partes con detecciones (ladridos, persona), hasta el {fecha(luego)}. Si falta lugar en el disco, puede borrarse antes."
     assert conserva({**rato, "guardado": "todo"}) == "El video está guardado para siempre." and conserva({**rato, "guardado": "parte"}).startswith("Una parte") and "ya cumplió" in conserva({**rato, "motivos": []}) and "No hay" in conserva({**rato, "hay": False})
     antes = dict(e)
-    for otra, dice in ((si, "Zona: &lt;x&gt;."), (vieja, "30 días desde que termine"), ({**si, "end_time": t + 13}, "30 días, hasta el jueves 28/01"), ({**vieja, "caja": [.4, .1, .7, 1]}, "No quedó registrado si una segunda mirada")):
+    for otra, dice in ((si, "Pasó por: &lt;x&gt;."), (vieja, "30 días desde que termine"), ({**si, "end_time": t + 13}, "30 días, hasta el jueves 28/01"), ({**vieja, "caja": [.4, .1, .7, 1]}, "No quedó registrado si una segunda mirada")):
         e.clear(), e.update(otra)
         assert dice in ver({"id": "1-a"}) and "Por qué se guardó" in ver({"id": "1-a"}) and "<x>" not in ver({"id": "1-a"}), dice
     e.clear(), e.update(antes)
     assert "Del video se conserva" in grabaciones({"camara": "c1", "dia": "2026-12-28", "hora": "19:15"})
+    aprender.hacer("INSERT INTO sin_confirmar VALUES('1-a', 'Persona en <x>', '', ?, ?, 1)", t, t)
+    assert "Confirmar que lo vi" in ver({"id": "1-a"}) and "Persona en &lt;x&gt;, a las 19:15" in camaras_en_vivo({})
+    acceso.permiso = "mirar"
+    assert "Confirmar que lo vi" not in ver({"id": "1-a"}) and "sin confirmar" not in camaras_en_vivo({})
+    acceso.permiso = "todo"
+    assert "hecho=confirmar" in pedido("/historial/ver", {"id": "1-a"}, lambda k: "confirmar" if k == "accion" else "") and "Confirmar que lo vi" not in ver({"id": "1-a"}) and "sin confirmar" not in camaras_en_vivo({})
     hoy = datetime.combine(datetime.now(), datetime.min.time())
-    nada = {"desde": (hoy - timedelta(days=6)).timestamp(), "antes_desde": (hoy - timedelta(days=13)).timestamp(), "inicio": None, "antes": None, "dias_movimiento": 3} | {k: {} for k in ("que", "dias", "horas", "camaras", "falsas", "movimiento")}
+    nada = {"desde": (hoy - timedelta(days=6)).timestamp(), "antes_desde": (hoy - timedelta(days=13)).timestamp(), "inicio": None, "antes": None, "dias_movimiento": 3} | {k: {} for k in ("que", "dias", "horas", "camaras", "falsas", "movimiento", "lugares")}
     cuentas = nada
     h = estadisticas({})
     assert "Todavía no hay datos" in h and "<table" not in h and "<svg>" not in h
     cuentas = {**nada, "inicio": (hoy - timedelta(days=2)).timestamp() + 60, "que": {"person": 3, "dog": 1, "ladrido": 1}, "dias": {f"{hoy - timedelta(days=1):%Y-%m-%d}": 4, f"{hoy:%Y-%m-%d}": 1}, "horas": {"19": 4, "23": 1}, "camaras": {"c1": 4, '"><script>': 1}, "falsas": {"c1": 2}, "movimiento": {"c1": [1000, 250], "c2": [1000, 1]}}
+    con = estadisticas({}), cuentas.update(lugares={"Patio": {f"{hoy:%Y-%m-%d}": 2}, "<x>": {f"{hoy:%Y-%m-%d}": 1, f"{hoy - timedelta(days=1):%Y-%m-%d}": 4}}), estadisticas({}), cuentas.update(lugares={})
+    assert "No se vio a nadie en un lugar pintado en los últimos 7 días." in con[0] and "zona=Patio" in con[2] and "<td>1</td><td>2</td>" in con[2] and "<td>4</td><td>0</td>" in con[2] and "<x>" not in con[2]
     h = estadisticas({"camara": "nada", "dias": "9"})
     assert pedidos[-1] == "estadisticas?camara=&dias=7" and "Hubo 5 detecciones en los últimos 7 días: 3 de personas, 1 de animales, ninguna de vehículos y 1 de sonidos." in h
     assert f"El día con más actividad fue el {DIAS[(hoy.weekday() - 1) % 7]}" in h and "la de las 19, con 4 detecciones" in h and "Solo hay datos desde el" in h and "Comparado" not in h
