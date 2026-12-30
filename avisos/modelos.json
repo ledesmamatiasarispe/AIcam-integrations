@@ -16,5 +16,8 @@
   "video": "rtsp://{usuario}:{clave}@{host}:554/ch1/main",
   "ancho": 1280, "alto": 720, "ruta": "",
   "habla": ["pcmu", "rtsp://{usuario}:{clave}@{host}:554/ch1/main"]
+ },
+ "telefono": {
+  "telefono": true, "video": "", "ancho": 1280, "alto": 720, "ruta": ""
  }
 }

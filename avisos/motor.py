@@ -40,6 +40,9 @@ def para_go2rtc(todas, entorno=os.environ):
     """Configuración de go2rtc. Lleva claves: se escribe solo adentro del contenedor."""
     fuentes = {}
     for n, c in todas.items():
+        if c["telefono"]:  # sin fuente: el video lo trae avisos.py cuando el teléfono lo manda
+            fuentes[n], fuentes[n + "_vivo"] = [], [f"ffmpeg:{n}#video=copy#audio=aac"]
+            continue
         usuario = entorno[c["usuario"]] if c.get("usuario") else "admin"
         completa = lambda url: url.replace("{host}", entorno[c["host"]]).replace("{usuario}", quote(usuario, safe="")).replace("{clave}", quote(entorno[c["clave"]], safe=""))
         video = completa(c["video"])
@@ -80,6 +83,8 @@ class Historial:
             s.hacer("ALTER TABLE tramos ADD COLUMN todas BLOB")
         if "caja" not in [x["name"] for x in s.hacer("PRAGMA table_info(eventos)")]:
             s.hacer("ALTER TABLE eventos ADD COLUMN caja TEXT")
+        if "foto" not in [x["name"] for x in s.hacer("PRAGMA table_info(eventos)")]:
+            s.hacer("ALTER TABLE eventos ADD COLUMN foto REAL")  # de qué momento es la foto
         if "revisado" not in [x["name"] for x in s.hacer("PRAGMA table_info(eventos)")]:
             s.hacer("ALTER TABLE eventos ADD COLUMN revisado INTEGER DEFAULT 0")
             s.hacer("UPDATE eventos SET revisado = 1")  # lo de antes no cuenta como pendiente
@@ -125,7 +130,7 @@ class Historial:
             donde.append("descartada = 0")
         filas = s.hacer(f"SELECT *, id IN (SELECT evento FROM guardados) AS guardado FROM eventos WHERE {' AND '.join(donde)} ORDER BY desde DESC LIMIT ?", *datos, min(int(q.get("limit") or 100), 500))
         return [{"id": f["id"], "camera": f["camara"], "label": f["que"], "era": f["era"], "sub_label": f["nombre"], "start_time": f["desde"], "end_time": f["hasta"],
-                 "descartada": bool(f["descartada"]), "guardado": bool(f["guardado"]), "revisado": bool(f["revisado"]), "caja": json.loads(f["caja"] or "null"), "avisa": f["avisa"] and bool(f["avisa"] > 0), "zonas": json.loads(f["zonas"] or "[]"), "data": {"top_score": f["seguridad"], "description": f["nota"]}} for f in filas]
+                 "descartada": bool(f["descartada"]), "guardado": bool(f["guardado"]), "revisado": bool(f["revisado"]), "caja": json.loads(f["caja"] or "null"), "foto": f["foto"], "avisa": f["avisa"] and bool(f["avisa"] > 0), "zonas": json.loads(f["zonas"] or "[]"), "data": {"top_score": f["seguridad"], "description": f["nota"]}} for f in filas]
 
 
 def cerca(a, b):
@@ -505,7 +510,7 @@ class Vista(threading.Thread):
         vistas = sin_partes([(QUE[q], seguro, caja, cortada(caja, z, s.ancho, s.alto)) for z in zonas for q, seguro, caja in ronda.detectar(color, s.c, MINIMO, [z]) if q in QUE and (a["otros"] or QUE[q] not in OTROS)], s.seguidor.objetos)
         for o in s.seguidor.pasar(vistas, ahora):
             s.cerrar(o)
-        if any(o["registrado"] and o["que"] not in OTROS and (o["que"] in BUSCA or ahora - o["quieto"] < QUIETO) for o in s.seguidor.objetos):
+        if any(o["registrado"] and not o.get("falsa") and o["que"] not in OTROS and (o["que"] in BUSCA or ahora - o["quieto"] < QUIETO) for o in s.seguidor.objetos):
             s.mov.alguien = True  # un auto estacionado no cuenta
         for o in s.seguidor.objetos:
             if o["visto"] == ahora and (o["que"] not in OTROS or s.llego(o, ahora)):
@@ -548,9 +553,10 @@ class Vista(threading.Thread):
             if o["placa"] >= 2:
                 o["seguridad"] = max(o["seguridad"], seguro)
             s.zonificar(o)
-            s.anotar(o, cv2.cvtColor(viejo, cv2.COLOR_YUV2BGR_NV12), ahora)
+            s.anotar(o, cv2.cvtColor(viejo, cv2.COLOR_YUV2BGR_NV12), ahora, hallado[0])
 
-    def anotar(s, o, color, ahora):
+    def anotar(s, o, color, ahora, tomada=None):
+        """tomada: de cuándo es la imagen, si no es de ahora."""
         import cv2
         if o.get("cerrado"):
             return
@@ -558,7 +564,7 @@ class Vista(threading.Thread):
         valor, cambio = o["ahora"] * math.sqrt(max((x1 - x0) * (y1 - y0), 0)), False
         if valor > 1.1 * o["mejor"]:
             x, y, k = cuadrado(o["caja"], s.ancho, s.alto, 300, 1.1)
-            o["mejor"], cambio = valor, True
+            o["mejor"], o["tomada"], cambio = valor, tomada or ahora, True
             o["marco"] = [round(min(max(v / t, 0), 1), 4) for v, t in zip(o["caja"], (s.ancho, s.alto) * 2)]  # dónde está en esa foto, de 0 a 1
             o["foto"] = cv2.imencode(".jpg", cv2.resize(color[y:y + k, x:x + k], (175, 175), interpolation=cv2.INTER_AREA))[1].tobytes()  # del mismo tamaño con que se midió la segunda opinión
             o["grande"] = cv2.imencode(".jpg", color, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()
@@ -573,7 +579,7 @@ class Vista(threading.Thread):
                 for resto, b in ((".jpg", o["foto"]), ("-grande.jpg", o["grande"])):
                     with open(f"{DATOS}/fotos/{o['id']}{resto}", "wb") as f:
                         f.write(b)
-                s.historial.hacer("UPDATE eventos SET caja = ? WHERE id = ?", json.dumps(o["marco"]), o["id"])
+                s.historial.hacer("UPDATE eventos SET caja = ?, foto = ? WHERE id = ?", json.dumps(o["marco"]), o["tomada"], o["id"])
             if (en := (o.get("avisa"), len(o.get("zonas", [])))) != o["puesto"]:
                 o["puesto"] = en
                 s.historial.hacer("UPDATE eventos SET avisa = ?, zonas = ? WHERE id = ?", en[0], json.dumps(o.get("zonas", []), ensure_ascii=False), o["id"])
@@ -1071,6 +1077,8 @@ def responder(metodo, partes, q, cuerpo):
                 raise ValueError("no existe ese tipo")
             # solo: lo pide el sistema por su cuenta, y no puede pisar lo que contestó una persona
             hecho = historial.hacer("UPDATE eventos SET nota = ?, descartada = ? WHERE id = ? AND (NOT ? OR nota IS NULL OR nota NOT LIKE 'Marcada a mano%') RETURNING id", d["description"] and str(d["description"]), int(bool(d.get("descartada"))), i, bool(d.get("solo")))
+            for o in [o for v in todas.values() for o in list(v.seguidor.objetos) if hecho and o["id"] == i]:
+                o["falsa"] = bool(d.get("descartada"))  # una falsa que sigue ahí no frena que se aprenda qué se mueve siempre
             if hecho and "que" in d:
                 historial.hacer("UPDATE eventos SET era = coalesce(era, que), que = ?1, nombre = CASE WHEN que = ?1 THEN nombre END WHERE id = ?2", d["que"], i)
             return {}
@@ -1111,7 +1119,8 @@ def responder(metodo, partes, q, cuerpo):
             return [p for o in list(todas[n].seguidor.objetos) if o["que"] == "person" and time.time() - o["visto"] < 2 and (p := todas[n].lugar(o["caja"]))]
         case "GET", ["estado"]:
             d = shutil.disk_usage(GRABACIONES)
-            return {"libre": d.free, "total": d.total, "camaras": {n: {"titulo": v.titulo, "bien": time.time() - v.hora < 15, "graba": time.time() - v.grabado < 2 * CALLADA, "hora": v.hora, "vivo": n if v.c["dos_lentes"] else n + "_vivo", "mueve": bool(v.c["ruta"]) and n in ronda.CAMARAS, "habla": bool(v.c["habla"]), "lento": round(v.lento, 3)} for n, v in todas.items()}}
+            prendidos = camaras.leer(camaras.DATOS + "/telefonos.json")
+            return {"libre": d.free, "total": d.total, "camaras": {n: {"titulo": v.titulo, "apagada": v.c["telefono"] and not prendidos.get(n), "bien": time.time() - v.hora < 15, "graba": time.time() - v.grabado < 2 * CALLADA, "hora": v.hora, "vivo": n if v.c["dos_lentes"] else n + "_vivo", "mueve": bool(v.c["ruta"]) and n in ronda.CAMARAS, "habla": bool(v.c["habla"]), "lento": round(v.lento, 3)} for n, v in todas.items()}}
         case "GET", ["tramos", n]:
             return rangos(historial.hacer("SELECT desde, hasta FROM tramos WHERE camara = ? AND hasta > ? AND desde < ? ORDER BY desde", n, float(q["desde"]), float(q["hasta"])))
         case "GET", ["conserva", n]:
@@ -1223,6 +1232,8 @@ def atascadas(todas, ahora, responde):
 
 
 def responde(c):
+    if c["telefono"]:  # se conecta él: no hay a quién preguntarle
+        return False
     try:
         puerto = re.search(r"\{host\}:(\d+)", c["video"])
         socket.create_connection((os.environ[c["host"]], int(puerto[1]) if puerto else 554), 3).close()
@@ -1441,6 +1452,24 @@ def probar():
         assert hay(ids="x,1-a") == 1 and not hay(ids="")
         assert hay(zona="Portón", sub_labels="Ana", sinver="1") == 1 and not hay(zona="Port") and not hay(sub_labels="Eva")
         assert [hay(de=a, a=b) for a, b in (("22:00", "06:00"), ("06:00", "22:00"), ("23:30", ""), ("", "23:30"), ("23:00", "23:31"))] == [1, 0, 1, 0, 1]
+        base_datos, sin_caras = DATOS, ajustes_vivos.get("caras")
+        DATOS, ajustes_vivos["caras"] = d + "/fotos_de", False
+        os.makedirs(DATOS + "/fotos")
+        otra = Historial(d + "/foto.db")
+        w, gris = Vista("w", "x", {"ancho": 640, "alto": 360, "ruta": ""}, otra, None), np.full((360, 640, 3), 90, np.uint8)
+        w.seguidor.sumar("person", .8, (320, 90, 480, 270), 50)
+        o = w.seguidor.objetos[0]
+        o.update(seguridad=.8, avisa=1, zonas=[])
+        w.anotar(o, gris, 52, 51)
+        e = otra.eventos({})[0]
+        assert (e["foto"], e["caja"]) == (51, [.5, .25, .75, .75]) and os.path.getsize(f"{DATOS}/fotos/{o['id']}-grande.jpg")  # la foto entera, dónde está el recuadro en ella y de cuándo es
+        o["ahora"] = .81
+        w.anotar(o, gris, 60)
+        assert otra.eventos({})[0]["foto"] == 51  # apenas mejor: sigue la misma foto
+        o["ahora"] = .95
+        w.anotar(o, gris, 61)
+        assert otra.eventos({})[0]["foto"] == 61
+        DATOS, ajustes_vivos["caras"] = base_datos, sin_caras
         h.hacer("UPDATE eventos SET desde = 10, revisado = 1")
         assert not hay(sinver="1") and Historial(d + "/x/m.db").eventos({})[0]["revisado"]
         h.hacer("UPDATE eventos SET hasta = NULL")
@@ -1555,6 +1584,8 @@ def probar():
     f = para_go2rtc(unas, {"H": "1.2.3.4", "C": "a@b", "U": "pepe"})["streams"]
     assert f["camara1"][0] == "rtsp://admin:a%40b@1.2.3.4:554/live/ch00_0" and list(f) == ["camara1", "camara1_vivo", "camara2_habla", "camara2_doble", "camara2", "camara2_fija"] and "user=pepe_password=a%40b" in f["camara2_doble"][0] and "scale_vaapi=1536:864:" in f["camara2_fija"][0]
     assert {n: v[0] for n, v in vistas(unas).items()} == {"camara1": "A", "camara2": "B móvil", "camara2_fija": "B fija"}
+    telefono = {**camaras.GENERAL, **camaras.modelos()["telefono"], "titulo": "T"}
+    assert para_go2rtc({"camara5": telefono}, {})["streams"]["camara5"] == [] and not responde(telefono)
     muda = para_go2rtc({"camara1": {**unas["camara1"], "sonido": False}}, {"H": "1.2.3.4", "C": "x"})["streams"]
     assert muda["camara1"][0].endswith("ch00_0#media=video") and "audio" not in muda["camara1_vivo"][0] and "audio=aac" in f["camara1_vivo"][0] and "#" not in f["camara1"][0]
     probar_hablar(unas, f)

@@ -75,6 +75,14 @@ Si se corta la luz o internet, o falla la PC, esta no puede avisar. En otra comp
 Las personas que se vieron mientras no había internet se cuentan todas juntas en un aviso, al volver.
 Con `DIRECCION=https://…` en `.env`, tocar un aviso de ntfy abre lo que pasó (igual pide el ingreso). Esa dirección pasa por el servidor de ntfy.
 
+## Aplicación para Android
+
+Está en `android/`. Muestra las mismas páginas, con todo lo fijo (estilos, letra, dibujos y programas) adentro, y guarda las fotos de las detecciones viejas: del servidor baja solo lo que cambia. Se descarga desde Cuenta y se actualiza sola; las dos cosas piden haber ingresado. No recibe avisos: siguen llegando por ntfy.
+
+Cada archivo fijo lleva su versión en la dirección (`?v=`, sale del contenido). Si la PC tiene uno más nuevo que la aplicación, se baja solo ese.
+
+Para publicar: instalar primero los cambios de la web, subir `versionCode` en `android/app/build.gradle.kts` y correr `android/scripts/publicar.sh`. La clave de firma, la dirección de las cámaras (`direccion=`) y cómo entrar a la PC (`pc=`) están en `~/.android-keys/aicam.properties`, fuera del repositorio.
+
 ## Personas
 
 En Ajustes, "Quiénes pueden entrar" (`/personas`) se agrega a otra gente, con permiso para todo o para solo mirar. Lo que puede quien solo mira está en `MIRAR` y `MIRAR_MOTOR`, en `avisos/avisos.py`: una ruta que no figura ahí se le niega.
@@ -86,7 +94,11 @@ En la portada: según los horarios, "Estoy en casa" (no avisa, y a las 12 horas 
 
 ## Sonidos
 
-Reconoce gritos, vidrios rotos, alarmas, explosiones, ladridos y gente hablando (`avisos/oido.py`, modelo YAMNet) y los anota. De las voces solo sabe que hay, no lo que dicen. Son alertas las personas, los disparos o explosiones, los vidrios, los gritos y las voces (`ALERTAS`); lo demás queda como un punto en la línea de tiempo y se ve en el Historial eligiendo "Todo". Los que además avisan al teléfono se eligen en "Avisos y horarios". Depende del micrófono de la cámara.
+Reconoce gritos, vidrios rotos, alarmas, explosiones, ladridos y gente hablando (`avisos/oido.py`, modelo YAMNet) y los anota. De las voces solo sabe que hay, no lo que dicen; las muy bajitas no cuentan (`VOLUMEN`), porque el ruido de fondo y los pájaros se les parecen. Son alertas las personas, los disparos o explosiones, los vidrios, los gritos y las voces (`ALERTAS`); lo demás queda como un punto en la línea de tiempo y se ve en el Historial eligiendo "Todo". Los que además avisan al teléfono se eligen en "Avisos y horarios". Depende del micrófono de la cámara.
+
+### Un teléfono como cámara
+
+En la aplicación para Android, Ajustes, "Usar este teléfono como cámara": deja un teléfono fijo transmitiendo imagen y sonido por la misma dirección de la página, con la sesión de quien ingresó (hace falta permiso para todo) y sin instalar nada más. Sigue con la pantalla apagada y se reconecta solo. Necesita en `camaras.json` una cámara con `"modelo": "telefono"`, por ejemplo `"camara5": {"titulo": "Teléfono", "modelo": "telefono"}`: un solo teléfono por vez. Si se apaga desde la aplicación no cuenta como falla.
 
 ## Hablar por la cámara
 

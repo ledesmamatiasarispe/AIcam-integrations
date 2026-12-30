@@ -232,10 +232,11 @@ def repasar(mirar, vistos, guardar, actividad):
                 cambio = True
                 print(time.strftime("%H:%M:%S"), camara, que if vale_ else f"no es {que}, parece {parece}", round(puntaje, 3), "repetida" if otra else "", f"enseñado {va:+.2f}" if va else "", "" if ve is None else f"placa {ve}", flush=True)
         o = opiniones[i]
-        if e.get("end_time") and not o["persona"] and not o.get("anotado"):  # se lee en el Historial
+        if "start_time" not in e:  # todavía es una duda: no está en el Historial
+            continue
+        if not o["persona"] and not e.get("descartada"):  # apenas se sabe: un caño quieto puede seguir ahí por horas
             pedir(f"/events/{i}/description", {"description": o["nota"], "descartada": True, "solo": True})
-            o["anotado"] = cambio = True
-        elif que == "person" and o["persona"] and e.get("data", {}).get("description", "") is None:  # sin nota: ni revisada antes ni marcada a mano
+        elif o["persona"] and (e.get("descartada") or que == "person" and e.get("data", {}).get("description", "") is None):  # con un recorte mejor resultó que sí era, o no tenía nota
             pedir(f"/events/{i}/description", {"description": o["nota"], "solo": True})
     if cambio:
         for i in [i for i, o in opiniones.items() if ahora - o["hora"] > 86400]:
@@ -256,7 +257,7 @@ def vigilar(guardar, actividad):
             repasar(listo[0], vistos, guardar, actividad)
         except Exception as x:  # sin segunda opinión todo sigue como antes: vale lo que diga el motor
             print("segunda opinión:", x, flush=True)
-            time.sleep(20)
+            time.sleep(5)  # menos que lo que esperan los avisos: si no, al reiniciar el motor avisa sin preguntar
         try:
             if listo:
                 aprender.repasar(listo[0], traer)
@@ -314,6 +315,8 @@ def probar():
         if datos:
             assert datos["solo"]
             notas.append(datos.get("description") or datos["nombre"])
+            if "description" in datos:
+                evento["descartada"] = datos.get("descartada", False)
         return recorte[0] if ruta.endswith("thumbnail.jpg") else json.dumps([evento]).encode()
 
     placa, mirada.mirar = mirada.mirar, lambda _: None
@@ -321,13 +324,14 @@ def probar():
     v, g = {}, lambda *_: None
     repasar(mirar, v, g, {})
     repasar(mirar, v, g, {})
-    assert len(mirado) == 1 and not vale("b", 0) and not notas  # el mismo recorte no se mira dos veces
+    assert len(mirado) == 1 and not vale("b", 0) and len(notas) == 1 and evento["descartada"]  # se descarta sin esperar a que se vaya; el mismo recorte no se mira dos veces
     evento["end_time"] = 5
     repasar(mirar, v, g, {})
     repasar(mirar, v, g, {})
     assert notas == ["No parece una persona. Lo más parecido: un balde."]
     recorte[0] = b"2"  # mejor recorte: era una persona
     repasar(mirar, v, g, {})
+    assert not evento["descartada"] and notas[-1].startswith("Una segunda mirada")
     recorte[0] = b"1"
     repasar(mirar, v, g, {})
     assert vale("b", 0) and len(mirado) == 2
@@ -335,18 +339,20 @@ def probar():
     assert not vale("d", 0) and "f" not in opiniones  # el motor la sigue pero todavía no la registró
     assert os.listdir(FALSAS + "/c/person") == ["d.jpg"], "la que resultó ser persona no queda como falsa"
     for i, r, es in (("g", b"3", False), ("h", b"4", True)):  # se parece a una falsa: tiene que convencer más
-        recorte[0], evento["id"] = r, i
+        recorte[0] = r
+        evento.update(id=i, descartada=False)
         repasar(mirar, v, g, {})
         assert opiniones[i]["persona"] == es and opiniones[i]["repetida"]
     assert notas[-1] == "Igual a una falsa alarma anterior."
     for i, r, es in (("m", [("person", .3, []), ("cat", .9, [])], False), ("n", [("person", .5, [])], True), ("o", [], False), ("p", None, True)):  # lo que dice la placa de video
-        mirada.mirar, recorte[0], evento["id"] = lambda _: r, b"2", i
+        mirada.mirar, recorte[0] = lambda _: r, b"2"
+        evento.update(id=i, descartada=False)
         repasar(mirar, v, g, {})
         assert opiniones[i]["persona"] == es, i
     assert notas[-1] == "No parece una persona."
     mirada.mirar, recorte[0] = placa, b"4"
     for nota, van in ((None, 1), ("Marcada a mano como falsa alarma.", 0)):  # lo que marcó una persona no se pisa
-        evento.update(id="n", data={"description": nota}), notas.clear()
+        evento.update(id="n", descartada=False, data={"description": nota}), notas.clear()
         repasar(mirar, v, g, {})
         assert notas == ["Una segunda mirada confirmó que parece una persona."] * van
     del evento["data"]
@@ -355,7 +361,7 @@ def probar():
 
     def mira(i, r, ve=None, **mas):
         recorte[0], mirada.mirar = r, lambda _: None if ve is None else [("person", ve, []), ("motorcycle", ve, [])]
-        evento.update({"id": i, "label": "person", "end_time": 9, "data": {"description": None}, **mas}), notas.clear()
+        evento.update({"id": i, "label": "person", "end_time": 9, "descartada": False, "data": {"description": None}, **mas}), notas.clear()
         repasar(mirar, v, g, {})
         return opiniones.get(i, {}).get("persona")
 

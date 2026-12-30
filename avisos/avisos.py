@@ -1,7 +1,7 @@
 """La web: pide el ingreso, muestra las páginas y avisa al teléfono (ntfy) si hay una persona fuera de horario.
 Uso: avisos.py | avisos.py probar
 Lo que se ve y se graba lo sabe el motor; acá se le pregunta y se reparte solo a quien ingresó."""
-import html, json, os, re, secrets, socket, sys, threading, time, zipfile
+import functools, gzip, hashlib, html, json, os, re, secrets, socket, sys, threading, time, zipfile
 from datetime import datetime
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,12 +29,15 @@ GRABACION = {  # nombre: (texto, mínimo, máximo)
 SENSIBILIDAD = {10: "Alta: detecta cambios chicos", 30: "Media", 50: "Baja: solo cambios grandes"}
 ESTATICOS = {f"/avisos/{n}": "text/css" if n.endswith("css") else "text/javascript" for n in ("estilo.css", "comun.js", "camaras.js", "camara.js", "video.js", "mensaje.js", "navegador.js", "movimiento.js", "linea.js", "ia.js", "caras.js", "rondas.js", "areas.js", "zonas.js")} | {
     "/trabajador.js": "text/javascript", "/avisos/letra.woff2": "font/woff2", "/avisos/icono.svg": "image/svg+xml", "/avisos/app.json": "application/manifest+json"}
+FIJO = re.compile(r"""(?<=["(])(/avisos/[a-z]+\.(?:js|css|svg|woff2)|/video-rtc\.js)(?=[")])""")  # cada archivo fijo que se nombra en una página, en un estilo o en otro archivo
+APP = re.compile(r"/app/(version\.json|AIcam(?:-\d+)?\.apk)", re.ASCII)  # la aplicación de Android: la pone android/publicar.sh en /datos/app
 # Todo lo que puede quien tiene permiso «mirar». Lo que no está acá se le niega: una ruta nueva queda cerrada hasta que alguien la agregue.
 MIRAR = {"GET": {"/", "/camara", "/historial", "/historial/ver", "/buscar", "/grabaciones", "/guardados", "/casos", "/casos/ver", "/casos/bajar", "/estadisticas", "/movimiento", "/lugares", "/lugares/ver", "/cuenta", "/avisos/navegador", "/datos", "/clip", "/video-rtc.js", "/api/ws"},
          "POST": {"/cuenta", "/avisos/navegador"}}
 MIRAR_MOTOR = re.compile(r"/api/(?:[\w-]+/latest\.jpg|events/[\d.]+-[0-9a-f]+/(?:thumbnail|snapshot)\.jpg|cambio/[\w-]+)", re.ASCII)  # solo GET; sin % ni barras de más, así el motor entiende lo mismo que acá
 AJUSTES, ZONAS = "/datos/ajustes.json", "/datos/zonas.json"  # los lee el motor
 CAIDAS, CAIDA, VUELTA = "/datos/caidas.json", 300, 120  # cómo está cada cámara; segundos seguidos sin grabar, y grabando de nuevo, para avisar
+TELEFONOS = "/datos/telefonos.json"  # {cámara: si alguien lo dejó prendido}: apagarlo a propósito no es una caída
 SIN_CAIDAS = {"camara4"}  # la del laboratorio: el dueño pidió que no avise nada
 INICIAL = {
     "activo": True, "segundos": 3, "seguridad": 70, "pausa": 10,
@@ -157,7 +160,9 @@ def cuidar_camaras(s, c, todas, ahora):
     andan = {}
     for n, v in (todas or {}).items():
         n = n.removesuffix("_fija")  # los dos lentes son un solo aparato
-        if n not in SIN_CAIDAS:
+        if v.get("apagada"):
+            aparatos.pop(n, None)
+        elif n not in SIN_CAIDAS:
             andan[n] = andan.get(n, True) and v["bien"] and v["graba"]
     for n, anda in andan.items():
         seguir(aparatos.setdefault(n, nueva(0)), anda, paso, ahora)
@@ -595,6 +600,40 @@ def empaquetar(salida, caso, camaras):
         z.writestr("resumen.txt", "\n".join([f"Caso: {caso['nombre']}\nCreado: {creado:%d/%m/%Y}\n{aviso}", f"Notas:\n{caso['notas'] or 'sin notas'}\n", *hechos]))
 
 
+@functools.lru_cache(None)  # hasta que el programa se reinicie: así lo que se entrega siempre es lo que dice la versión
+def fijo(ruta):
+    """(contenido, versión) de un archivo de la interfaz. La versión sale del contenido, incluidas las de los archivos que nombra."""
+    if ruta == "/video-rtc.js":
+        with urlopen(f"http://{urlsplit(MOTOR).hostname}:1984/video-rtc.js", timeout=10) as r:
+            b = r.read()
+    else:
+        with open(os.path.dirname(os.path.abspath(__file__)) + "/" + os.path.basename(ruta), "rb") as f:
+            b = f.read()
+    if ruta.endswith((".js", ".css")):
+        b = FIJO.sub(versionada, b.decode()).encode()
+    return b, hashlib.sha256(b).hexdigest()[:12]
+
+
+def versionada(m):
+    """La dirección de un archivo fijo, con su versión: así el aparato lo guarda para siempre, y si cambia es otra dirección."""
+    return f"{m[1]}?v={fijo(m[1])[1]}" if m[1] in ESTATICOS or m[1] == "/video-rtc.js" else m[1]
+
+
+def con_version(pagina):
+    try:
+        return FIJO.sub(versionada, pagina)
+    except OSError:  # el motor todavía no arrancó: sin versión anda igual
+        return pagina
+
+
+def interfaz():
+    """Todos los archivos fijos, para llevarlos adentro de la aplicación: {dirección con versión: contenido}."""
+    return {f"{r}?v={fijo(r)[1]}": fijo(r)[0] for r in (*ESTATICOS, "/video-rtc.js") if FIJO.search(f'"{r}"')}
+
+
+enviando = {}  # cámara -> la conexión del teléfono que está mandando
+
+
 class Web(BaseHTTPRequestHandler):
     timeout = 60  # nadie deja una conexión abierta sin usarla
     server_version, sys_version = "AIcam", ""
@@ -630,19 +669,66 @@ class Web(BaseHTTPRequestHandler):
         self.end_headers()
 
     def responder(self, texto, codigo=200, tipo="text/html", **mas):
-        b = texto if isinstance(texto, bytes) else texto.encode()
+        b = texto if isinstance(texto, bytes) else (con_version(texto) if tipo == "text/html" else texto).encode()
+        if tipo == "text/html" and len(b) > 1000 and "gzip" in self.headers.get("Accept-Encoding", ""):
+            b, mas = gzip.compress(b, 5), {**mas, "Content_Encoding": "gzip"}
         self.cabeceras(codigo, tipo, len(b), **mas)
         self.wfile.write(b)
 
     def ir(self, ruta, galleta=None):
         self.responder("", 303, Location=ruta, **({"Set_Cookie": f"aicam={galleta}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={ingreso.DIAS * 86400 if galleta else 0}"} if galleta is not None else {}))
 
+    def telefono(self, camara):
+        """Le pasa a go2rtc el video que va mandando el teléfono (FLV, en pedazos). Se vuelve a armar cada pedazo: a go2rtc solo le llegan datos, nunca otro pedido."""
+        self.close_connection = True
+        if self.headers.get("Transfer-Encoding", "").lower() != "chunked":
+            return self.responder("Falta el video", 411, "text/plain")
+        anterior, enviando[camara] = enviando.get(camara), self.connection
+        if anterior:  # el mismo teléfono que se reconectó, u otro que toma su lugar
+            try:
+                anterior.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        self.connection.settimeout(20)
+        visto = 0
+        try:
+            with socket.create_connection((urlsplit(MOTOR).hostname, 1984), 10) as otro:
+                otro.settimeout(20)
+                otro.sendall(f"POST /api/stream.flv?dst={quote(camara)} HTTP/1.1\r\nHost: go2rtc\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".encode())
+                while True:
+                    if time.time() - visto > self.cada:  # si le cerraron la sesión o le sacaron el permiso, se corta
+                        visto, quien = time.time(), ingreso.quien_es(self.sesion())
+                        if not quien or ingreso.permiso_de(quien) != "todo":
+                            return self.responder("Hay que ingresar", 401, "text/plain")
+                    largo = int(self.rfile.readline(20).split(b";")[0], 16)
+                    if not 0 < largo <= 1 << 20:
+                        break
+                    b = self.rfile.read(largo + 2)
+                    if len(b) != largo + 2:
+                        break
+                    otro.sendall(b"%x\r\n" % largo + b[:largo] + b"\r\n")
+        except (OSError, ValueError):  # se cortó de un lado o del otro: el teléfono reintenta
+            pass
+        finally:
+            if enviando.get(camara) is self.connection:
+                del enviando[camara]
+
+    def un_fijo(self, ruta, q):
+        try:
+            b, version = fijo(ruta)
+        except OSError:
+            return self.responder("El sistema se está iniciando", 503, "text/plain")
+        return self.responder(b, tipo=ESTATICOS.get(ruta, "text/javascript"), **({"Cache_Control": "private, max-age=31536000, immutable"} if q.get("v") == version else {}))
+
     def pasar(self, metodo="GET", cuerpo=None):
         """Le pasa el pedido al motor y devuelve lo que conteste. La ruta es la misma que se revisó, no lo que vino escrito alrededor."""
         u = urlsplit(self.path)
         try:
             with urlopen(Request(MOTOR + u.path + "?" + u.query, cuerpo, method=metodo), timeout=60) as r:
-                return self.responder(r.read(), r.status, r.headers.get_content_type())
+                # la aplicación guarda las fotos que ya no cambian; un navegador no, porque puede ser compartido
+                foto = metodo == "GET" and re.match(r"/api/events/(\d+)[\d.]*-[0-9a-f]+/(?:thumbnail|snapshot)\.jpg$", u.path)
+                guardar = foto and time.time() - int(foto[1]) > 3600 and "AIcamApp/" in self.headers.get("User-Agent", "")
+                return self.responder(r.read(), r.status, r.headers.get_content_type(), **({"Cache_Control": "private, max-age=2592000, immutable"} if guardar else {}))
         except HTTPError as x:
             return self.responder(x.read(), x.code, x.headers.get_content_type())
 
@@ -739,7 +825,7 @@ class Web(BaseHTTPRequestHandler):
 
     def permitido(self, ruta):
         """El único lugar que decide qué puede cada uno, en GET y en POST. Si no puede, ya contesta."""
-        if manda() or ruta in MIRAR[self.command] or self.command == "GET" and MIRAR_MOTOR.fullmatch(ruta):
+        if manda() or ruta in MIRAR[self.command] or self.command == "GET" and (MIRAR_MOTOR.fullmatch(ruta) or APP.fullmatch(ruta)):
             return True
         if ruta.startswith("/api/") or ruta in DE_DATOS:
             self.responder(json.dumps({"error": "Tu usuario puede mirar, pero no hacer esto."}), 403, "application/json")
@@ -750,8 +836,7 @@ class Web(BaseHTTPRequestHandler):
     def do_GET(self):
         ruta, q = self.ruta()
         if ruta in ESTATICOS:
-            with open(os.path.dirname(os.path.abspath(__file__)) + "/" + os.path.basename(ruta), "rb") as f:
-                return self.responder(f.read(), tipo=ESTATICOS[ruta], **({"Cache_Control": "max-age=604800"} if ruta.endswith("woff2") else {}))
+            return self.un_fijo(ruta, q)
         usuario = ingreso.quien_es(self.sesion())
         if ruta == "/login":
             return self.ir("/") if usuario else self.responder(paginas.ingreso(q.get("a", "")))
@@ -781,8 +866,13 @@ class Web(BaseHTTPRequestHandler):
         if ruta == "/casos/bajar":
             return self.bajar_caso(q)
         if ruta == "/video-rtc.js":
-            with urlopen(f"http://{urlsplit(MOTOR).hostname}:1984/video-rtc.js", timeout=10) as r:
-                return self.responder(r.read(), tipo="text/javascript")
+            return self.un_fijo(ruta, q)
+        if m := APP.fullmatch(ruta):
+            try:
+                with open("/datos/app/" + m[1], "rb") as f:
+                    return self.responder(f.read(), tipo="application/json" if m[1].endswith("json") else "application/vnd.android.package-archive")
+            except FileNotFoundError:
+                return self.responder("Todavía no hay", 404, "text/plain")
         if ruta in ("/avisos/rondas/datos", "/avisos/rondas/imagen"):
             camara, momento = q.get("camara", ""), q.get("momento", "")
             if camara not in ronda.CAMARAS or momento not in ("", *ronda.MOMENTOS):
@@ -819,7 +909,7 @@ class Web(BaseHTTPRequestHandler):
             return self.responder(pagina_buscados(q.get("texto", "")[:100]))
         if ruta == "/personas":
             return self.responder(paginas.personas(ingreso.personas(), usuario, q.get("quitar", "")))
-        propias = {"/avisos/": lambda: pagina(leer()), "/avisos": lambda: pagina(leer()), "/avisos/rondas": pagina_rondas, "/avisos/zonas": pagina_zonas, "/avisos/ia": pagina_ia, "/avisos/caras": pagina_caras, "/cuenta": lambda: paginas.cuenta(usuario)}
+        propias = {"/avisos/": lambda: pagina(leer()), "/avisos": lambda: pagina(leer()), "/avisos/rondas": pagina_rondas, "/avisos/zonas": pagina_zonas, "/avisos/ia": pagina_ia, "/avisos/caras": pagina_caras, "/cuenta": lambda: paginas.cuenta(usuario, app="AIcamApp/" in self.headers.get("User-Agent", ""))}
         if ruta in propias:
             return self.responder(propias[ruta]())
         self.responder(cartel("No existe", "Esa página no existe.", '<a class="boton" href="/">Ir a las cámaras</a>'), 404)
@@ -846,6 +936,9 @@ class Web(BaseHTTPRequestHandler):
             acceso.permiso = ingreso.permiso_de(usuario)
             if not self.permitido(ruta):
                 return
+        telefono = next((n for n, c in ronda.CAMARAS.items() if c.get("telefono")), None)
+        if ruta == "/telefono/video" and telefono:
+            return self.telefono(telefono)
         if ruta.startswith("/api/"):
             if not ruta.startswith(("/api/faces/", "/api/mover/", "/api/hablar/")):
                 return self.responder("No existe", 404)
@@ -865,6 +958,11 @@ class Web(BaseHTTPRequestHandler):
             c.pop("modo_hasta", None)
             guardar({**c, "modo": uno("modo"), **({"modo_hasta": time.time() + 12 * 3600} if uno("modo") == "casa" else {})})  # se vence: olvidarlo puesto dejaría la casa sin avisos
             return self.ir("/?hecho=modo")
+        if ruta == "/telefono" and uno("accion") in ("prender", "apagar"):
+            if not telefono:
+                return self.responder("No hay lugar para un teléfono", 404, "text/plain")
+            ronda.escribir_json(TELEFONOS, {telefono: uno("accion") == "prender"})
+            return self.responder(json.dumps({"camara": telefono}), tipo="application/json")
         if ruta == "/cuenta":
             return self.guardar_cuenta(uno, usuario)
         if ruta == "/personas":
@@ -1057,6 +1155,9 @@ def probar_caidas():
         pasan(s, .5, "camara1")
         assert pasan(s, 10, "camara1", "camara2", "camara3") == [f"Cámara 1 y Cámara 2 y Cámara 3 dejaron de grabar desde las {datetime.fromtimestamp(s['camaras']['camara1']['visto']):%H:%M}. Puede ser la luz, la red o la cámara."]
         assert len(pasan(s, 10)) == 1
+        d = {"camaras": {"tel": {"visto": 5, "mal": 0, "bien": None, "avisada": False}}}
+        cuidar_camaras(d, c, {"tel": {"bien": False, "graba": False, "apagada": True}}, 10)
+        assert "tel" not in d["camaras"]  # apagado a propósito: no es una caída
         assert pasan(s, 4, motor=False) == [] and pasan(s, 2, "camara1", "camara2") == [] and pasan(s, 5) == []  # reinicio normal
         assert [len(pasan(s, 30, motor=False)), mandados[0][0]] == [1, "El sistema de cámaras no responde"] and pasan(s, 10) == ["Estuvo sin responder 30 minutos."]
         anda[0] = False
@@ -1286,6 +1387,46 @@ def probar_permisos():
                 return clave
 
             alta("beto")
+            # la interfaz va con versión y se guarda; las páginas, nunca, y viajan comprimidas
+            i = interfaz()
+            assert len(i) == len(ESTATICOS) - 1 and all(re.search(r"\?v=[0-9a-f]{12}$", k) for k in i)
+            for k, v in i.items():
+                nombradas = {m[0] for m in re.finditer(r"(?:/avisos/[a-z]+\.(?:js|css|svg|woff2)|/video-rtc\.js)(?:\?v=\w+)?(?=[\")])", v.decode("latin-1"))}
+                assert nombradas <= set(i) or "trabajador" in k, (k, nombradas - set(i))
+            def cabeza(ruta, **c):
+                with real(Request(f"http://127.0.0.1:{web.server_port}{ruta}", headers={"Cookie": "aicam=" + sesiones["ana"], **c})) as r:
+                    return r.headers, r.read()
+            este = next(k for k in i if "estilo" in k)
+            assert "immutable" in cabeza(este)[0]["Cache-Control"] and cabeza(este)[1] == i[este] and cabeza(este[:-1])[0]["Cache-Control"] == cabeza("/")[0]["Cache-Control"] == "no-store"
+            h, b = cabeza("/", **{"Accept-Encoding": "gzip"})
+            assert h["Content-Encoding"] == "gzip" and este in gzip.decompress(b).decode() and "Content-Encoding" not in cabeza("/")[0]
+            foto, viene = "/api/events/1.5-ab/thumbnail.jpg", {"User-Agent": "x AIcamApp/1"}
+            assert "immutable" in cabeza(foto, **viene)[0]["Cache-Control"] and cabeza(foto)[0]["Cache-Control"] == cabeza("/api/c1/latest.jpg", **viene)[0]["Cache-Control"] == cabeza(foto.replace("1.5", f"{time.time():.1f}"), **viene)[0]["Cache-Control"] == "no-store"
+            # un teléfono de cámara: solo quien manda, y a go2rtc le llega el video tal cual
+            global TELEFONOS
+            TELEFONOS, ronda.CAMARAS["tel"] = tmp + "/telefonos.json", {**camaras.GENERAL, "titulo": "T", "telefono": True}
+            assert [pedir(q, "POST", r, cuerpo={"accion": "prender"})[0] for q in (None, "beto") for r in ("/telefono", "/telefono/video")] == [401, 401, 403, 403] and not os.path.exists(TELEFONOS)
+            assert pedir("ana", "POST", "/telefono", cuerpo={"accion": "prender"})[1] == '{"camara": "tel"}' and ronda.leer_json(TELEFONOS) == {"tel": True} and pedir("ana", "POST", "/telefono/video")[0] == 411
+            with socket.create_server(("127.0.0.77", 1984)) as falso:
+                llega, vivo = [], g["MOTOR"]
+                g["MOTOR"] = "http://127.0.0.77:1"
+                def recibir():
+                    with falso.accept()[0] as x:
+                        while y := x.recv(4096):
+                            llega.append(y)
+                hilo = threading.Thread(target=recibir)
+                hilo.start()
+                with socket.create_connection(("127.0.0.1", web.server_port)) as x:
+                    x.sendall(f"POST /telefono/video HTTP/1.1\r\nHost: x\r\nCookie: aicam={sesiones['ana']}\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nFLV\r\n1e\r\n\r\n\r\nGET /api/exit HTTP/1.1\r\n\r\n\r\nzz\r\n".encode())
+                    x.recv(100)
+                hilo.join(5)
+                cabeza_, _, resto = b"".join(llega).partition(b"\r\n\r\n")
+                assert cabeza_.startswith(b"POST /api/stream.flv?dst=tel HTTP/1.1") and resto == b"3\r\nFLV\r\n1e\r\n\r\n\r\nGET /api/exit HTTP/1.1\r\n\r\n\r\n" and not enviando, resto
+                g["MOTOR"] = vivo
+            del ronda.CAMARAS["tel"]
+            os.remove(TELEFONOS)
+            assert [pedir(q, "GET", "/app/version.json")[0] for q in (None, "beto")] == [303, 404] and pedir("beto", "GET", "/app/../personas")[0] == 403
+            assert "/app/AIcam.apk" in pedir("beto", "GET", "/cuenta")[1] and "/app/AIcam.apk" not in pedir("beto", "GET", "/cuenta", User_Agent="AIcamApp/1")[1]
             datos = "&".join(f"{k}={v}" for k, v in {"c": "c1", "camara": "c1", "id": ev["id"], "texto": "gato", "desde": 1, "hasta": 5, "hora": "10:00", "momento": "", "quitar": "1"}.items())
             mirar = MIRAR["GET"] | {"/api/c1/latest.jpg", "/api/c1_fija/latest.jpg", f"/api/events/{ev['id']}/thumbnail.jpg", f"/api/events/{ev['id']}/snapshot.jpg", "/api/cambio/c2"}
             # todo lo que parece una ruta en el código, así entra también lo que se agregue después

@@ -17,8 +17,9 @@ ALERTAS = ("person", "disparo", "vidrio", "grito", "voces")  # lo que el usuario
 RITMO, VENTANA, PASO = 16000, 15600, 7800  # muestras por segundo, por mirada y entre miradas
 CALLADO, NIVEL, SUBE = .001, .05, 20  # por debajo no hay nada que oír; hasta dónde se levanta el volumen, y cuánto como mucho
 SEGURO = .5  # medido el 2026-12-29 con grabaciones ajenas sobre el ruido del patio: a volumen medio oye 9 de 10 ladridos, 9 de 10 alarmas, 8 de 10 explosiones y la mitad de los vidrios
-INSISTE, RATO = {"alarma": 4, "voces": 5}, 10  # cuántas miradas tiene que oírse en esos segundos para creerle: un pájaro o el bip de un auto duran un instante
-HUECO, PAUSA = 30, {"voces": 120}  # segundos sin oírlo para darlo por terminado; una charla tiene pausas. Medido en el patio: unas 3 por hora de día y ninguna de madrugada
+INSISTE, RATO = {"alarma": 4, "voces": 6}, 10  # cuántas miradas tiene que oírse en esos segundos para creerle: un pájaro o el bip de un auto duran un instante
+VOLUMEN = {"voces": .003}  # lo mínimo que tiene que sonar de verdad: al levantarle el volumen a un ruido casi inaudible, el soplido y los pájaros le parecían voces (queja del usuario, 2026-12-29)
+HUECO, PAUSA = 30, {"voces": 120}  # segundos sin oírlo para darlo por terminado; una charla tiene pausas
 
 
 class Modelo:
@@ -48,7 +49,7 @@ class Modelo:
         if fuerza < CALLADO:
             return []
         p = s.red(np.clip(onda * min(max(NIVEL / fuerza, 1), SUBE), -1, 1).astype(np.float32))[0][0]
-        return [(k, float(max(p[i]))) for k, i in s.cuales.items() if max(p[i]) >= SEGURO]
+        return [(k, float(max(p[i]))) for k, i in s.cuales.items() if max(p[i]) >= SEGURO and fuerza >= VOLUMEN.get(k, 0)]
 
 
 def escuchar(modelo, fuente, entrada, alguno, sigue):
@@ -100,7 +101,11 @@ def probar():
     assert not any(s.pasar([("alarma", .9)], t)[0] for t in (0, .5, 1, 20, 40))  # suelta, no cuenta
     assert [len(s.pasar([("alarma", .9)], t)[0]) for t in (60, 61, 62, 63, 64)] == [0, 0, 0, 1, 0] and round(s.abiertos["alarma"]["desde"]) == 59
     s = Sucesos()
-    assert [len(s.pasar([("voces", .6)], t)[0]) for t in (0, 1, 2, 3, 4, 100)] == [0, 0, 0, 0, 1, 0] and not s.pasar([], 219)[1] and s.pasar([], 221)[1]  # una charla con pausas es una sola
+    assert [len(s.pasar([("voces", .6)], t)[0]) for t in (0, 1, 2, 3, 4, 5, 100)] == [0, 0, 0, 0, 0, 1, 0] and not s.pasar([], 219)[1] and s.pasar([], 221)[1]  # una charla con pausas es una sola
+    import numpy as np
+    m, fuerte = Modelo.__new__(Modelo), np.sin(np.arange(VENTANA)) * 2 ** .5
+    m.cuales, m.red = {"voces": [0], "ladrido": [1]}, lambda x: [np.array([[.9, .9]])]
+    assert [[k for k, _ in m.oir(fuerte * v)] for v in (.0005, .002, .004)] == [[], ["ladrido"], ["voces", "ladrido"]]
     print("pruebas bien")
 
 

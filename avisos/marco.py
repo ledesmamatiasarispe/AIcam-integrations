@@ -9,10 +9,10 @@ MENU = (  # (dirección, nombre, dibujo): solo lo de todos los días; el resto v
 GRUPOS_AJUSTES = (
     ("Avisos", (("/avisos/", "Avisos y horarios", "Cuándo avisa al teléfono, y cuántos días se guarda el video."), ("/avisos/navegador", "Avisos en este aparato", "Recibir los avisos directo en el teléfono o la PC, sin otra aplicación."),
                 ("/avisos/zonas", "Zonas", "En qué partes de la imagen una persona merece un aviso."), ("/avisos/buscados", "Avisarme si aparece", "Un aviso cuando se vea algo que describas, a cualquier hora."))),
-    ("Cámaras", (("/avisos/rondas", "Cámaras que giran", "Adónde apunta cada una, o qué áreas recorre, y si cambió algo."), ("/avisos/ia", "Lo que ve la IA", "En vivo, todo lo que reconoce cada cámara."))),
+    ("Cámaras", (("/avisos/rondas", "Cámaras que giran", "Adónde apunta cada una, o qué áreas recorre, y si cambió algo."), ("/avisos/ia", "Lo que ve la IA", "En vivo, todo lo que reconoce cada cámara."), ("/telefono", "Usar este teléfono como cámara", "Dejar un teléfono fijo, mirando un lugar, como una cámara más."))),
     ("Enseñarle", (("/repaso", "Repaso", "Contestar si acertó en lo que vio, de a una, para que aprenda."), ("/aprendido", "Lo que le enseñaste", "Las respuestas y los nombres que aprendió, para verlos o borrarlos."),
                    ("/avisos/caras", "Caras conocidas", "Las personas que reconoce por el nombre."), ("/lugares", "Estados de un lugar", "Enseñarle a decir, por ejemplo, si un portón está abierto o cerrado."))),
-    ("Acceso", (("/cuenta", "Cuenta", "Cambiar la clave y cerrar la sesión."), ("/personas", "Quiénes pueden entrar", "Agregar o quitar gente, y qué puede hacer cada uno."))))
+    ("Acceso", (("/cuenta", "Cuenta", "Cambiar la clave, cerrar la sesión y descargar la aplicación para Android."), ("/personas", "Quiénes pueden entrar", "Agregar o quitar gente, y qué puede hacer cada uno."))))
 AJUSTES = tuple(x for _, xs in GRUPOS_AJUSTES for x in xs)
 
 

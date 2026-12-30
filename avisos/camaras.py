@@ -10,9 +10,10 @@ DATOS = "/datos"
 # que tarda en frenar. demora: segundos de atraso del video. puntos: si guarda posiciones. reves: gira al revés. lente: f, k1 y k2 medidos (ver
 # panorama.py) y cuánto confiar en ellos, o None si hay que medirlo. giro: radianes de tope a tope. dos_lentes: manda dos vistas apiladas, la fija arriba.
 # sonido y avisa: en falso, esa cámara se graba muda y no manda avisos al teléfono. tope_gb: lo máximo que ocupan sus grabaciones; 0, sin tope propio.
+# telefono: es un teléfono con la aplicación, que manda él su video: no tiene dirección, clave ni puerto.
 # habla: por dónde se le manda la voz al parlante, [códec, dirección], o None si no tiene parlante.
 GENERAL = dict(ancho=1280, alto=720, ruta="/onvif/ptz_service", perfil="", onvif=8899, demora=4, base=0, vel=300, velv=300, puntos=False, reves=False,
-               dos_lentes=False, sonido=True, avisa=True, tope_gb=0, habla=None, lente=None, entrada="-rtsp_transport tcp -timeout 10000000 -analyzeduration 15000000 -probesize 20000000")
+               dos_lentes=False, sonido=True, avisa=True, tope_gb=0, telefono=False, habla=None, lente=None, entrada="-rtsp_transport tcp -timeout 10000000 -analyzeduration 15000000 -probesize 20000000")
 
 
 def leer(ruta):
@@ -39,7 +40,7 @@ def cargar(datos=None):
     datos, todos, r = datos or DATOS, modelos(datos), {}
     for n, c in leer(datos + "/camaras.json").items():
         d = {**GENERAL, **todos.get(c["modelo"], {}), **c, **leer(f"{datos}/ronda/{n}/medidas.json")}
-        d["url"] = f"http://puente:{d['puerto']}{d['ruta']}"
+        d["url"] = f"http://puente:{d.get('puerto')}{d['ruta']}"
         if d["dos_lentes"]:
             d["fija"] = n + "_fija"
         r[n] = d
@@ -69,6 +70,9 @@ def probar():
         assert c["camara2"]["fija"] == "camara2_fija" and c["camara2"]["giro"] == 4.75 and c["camara3"]["lente"] is None
         assert aprender("raro", {"vel": 100, "lente": [900, 0, 0, 30]}, d) and cargar(d)["camara3"]["vel"] == 100
         assert not aprender("raro", {"vel": 200}, d) and not aprender("JA-A12", {"vel": 1}, d) and cargar(d)["camara3"]["vel"] == 100
+        guardar(d + "/camaras.json", {"camara5": {"titulo": "Teléfono", "modelo": "telefono"}})
+        c = cargar(d)["camara5"]
+        assert c["telefono"] and not c["ruta"] and not c["video"] and c["sonido"] and c["avisa"]
     print("pruebas bien")
 
 

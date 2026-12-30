@@ -121,7 +121,7 @@ def camaras_en_vivo(q, modo="horario", hasta=None):
     lugares = "".join(f'<li><a href="/lugares/ver?id={l["id"]}">{html.escape(l["nombre"])}: {html.escape(aprender.como_esta(l, time.time()))}</a></li>' for l in aprender.como_dict("SELECT * FROM lugares ORDER BY nombre"))
     lugares = f'<section class="tarjeta"><h2>Lugares</h2><ul class="lista">{lugares}</ul></section>' if lugares else ""
     lista = "".join(f"""<li data-camara="{n}"{"" if c["bien"] else ' class="caida"'}><a href="/camara?{urlencode({"c": n})}"><img class="video" alt="" width="640" height="360"><h2>{html.escape(c["titulo"])}</h2></a>
-<p class="ve">Cargando…</p><p class="ayuda ronda"></p></li>""" for n, c in todas.items())
+<p class="ve">Cargando…</p><p class="ayuda ronda"></p></li>""" for n, c in todas.items() if not c.get("apagada"))
     return marco("Cámaras", f'<p class="ayuda" id="salud"></p>{modos}<p class="ultimo">{ultimo or "Todavía no hay alertas."}</p>{faltan}{lugares}<ul class="camaras">{lista}</ul><script type="module" src="/avisos/camaras.js"></script>', "/",
                  h1='<span role="status" id="casa">Cámaras</span>')
 
@@ -468,17 +468,18 @@ def ver(q):
     boton = lambda accion, texto: f'<button class="segundo" name="accion" value="{accion}">{texto}</button>'
     caso = next((g["caso"] for g in motor("guardados") if g["evento"] == e["id"]), None) if e["guardado"] and manda() else None
     botones = f"""<form method="post" class="botones">{boton("soltar", "Ya no guardar para siempre") if e["guardado"] else boton("guardar", "Guardar para siempre")}</form><section class="tarjeta"><h2>¿Acertó?</h2>{opinar(e)}</section>""" if manda() else ""
-    foto = f'<img class="video" src="/api/events/{e["id"]}/snapshot.jpg" alt="Foto del momento en que mejor se vio" width="1280" height="720">'
+    foto = f'<img class="video" src="/api/events/{e["id"]}/snapshot.jpg?{e.get("foto") or ""}" alt="Foto del momento de la detección" width="1280" height="720">'
     que = ", ".join(filter(None, (QUE.get(e["label"], e["label"]), seguridad(e))))
     if e.get("caja"):
         x0, y0, x1, y1 = (v * 100 for v in e["caja"])
-        foto = f'<p>El recuadro marca lo que la IA tomó como {html.escape(QUE.get(e["label"], e["label"]).lower())}: {lugar(e["caja"])}.</p><div class="cuadro">{foto}<div class="recuadro{" bajo" if y0 < 12 else ""}{" derecha" if x0 > 65 else ""}" aria-hidden="true" style="left:{x0:.2f}%;top:{y0:.2f}%;width:{x1 - x0:.2f}%;height:{y1 - y0:.2f}%"><span>{html.escape(que)}</span></div></div>'
+        cuando = f"Es la imagen exacta de las {datetime.fromtimestamp(e['foto']):%H:%M:%S}, cuando mejor se vio. " if e.get("foto") else ""
+        foto = f'<p>{cuando}El recuadro marca lo que la IA tomó como {html.escape(QUE.get(e["label"], e["label"]).lower())}: {lugar(e["caja"])}.</p><div class="cuadro">{foto}<div class="recuadro{" bajo" if y0 < 12 else ""}{" derecha" if x0 > 65 else ""}" aria-hidden="true" style="left:{x0:.2f}%;top:{y0:.2f}%;width:{x1 - x0:.2f}%;height:{y1 - y0:.2f}%"><span>{html.escape(que)}</span></div></div>'
     return marco("Detección", f"""<p role="status" class="mensaje">{HECHO.get(q.get("hecho"), "")}</p><p class="ve">{html.escape(contar(e, camaras))}</p><p class="ayuda">{dia_en_palabras(d)}.</p>
+<section class="tarjeta"><h2>{"Qué se detectó" if e.get("caja") else "Foto"}</h2>{foto}</section>
 <video class="video" id="video" controls playsinline preload="auto" aria-label="Video de la detección" src="/clip?{html.escape(rato)}"></video><p role="status" id="aviso"></p>
 <p class="botones"><button type="button" id="reproducir">Reproducir con sonido</button><a class="boton" href="/clip?{html.escape(rato)}&amp;bajar=1" download>Descargar el video</a><a class="boton segundo" href="/grabaciones?{html.escape(entera)}">Ver qué pasó antes y después</a>{siguiente}</p>
 {botones}
 <section class="tarjeta"><h2>Por qué se guardó</h2>{porque}</section>
-<section class="tarjeta"><h2>{"Qué se detectó" if e.get("caja") else "Foto"}</h2>{foto}</section>
 {f'<section class="tarjeta"><h2>Agregar a un caso</h2>{agregar_a_caso(caso)}</section>' if manda() else ""}<script src="/avisos/video.js"></script>""", "/historial", volver=("/historial" + "?" * bool(v) + v, "Historial"))
 
 
@@ -757,7 +758,9 @@ def pedido(ruta, q, uno):
     raise ValueError("no existe ese pedido")
 
 
-def cuenta(usuario, mensaje="", mal=False):
+def cuenta(usuario, mensaje="", mal=False, app=False):
+    """app: si se está mirando desde la aplicación."""
+    bajar = "" if app else '<section class="tarjeta"><h2>Aplicación para Android</h2><p class="ayuda">Trae la interfaz adentro, así gasta menos datos, y se actualiza sola. La primera vez, Android pregunta si dejás instalar desde el navegador.</p><p><a class="boton segundo" href="/app/AIcam.apk" download>Descargar la aplicación</a></p></section>'
     avisos = "" if manda() else '<section class="tarjeta"><h2>Avisos</h2><p><a class="boton segundo" href="/avisos/navegador">Avisos en este aparato</a></p></section>'  # quien solo mira no tiene Ajustes
     return marco("Cuenta", f"""<p role="status" class="mensaje{" mal" if mal else ""}">{html.escape(mensaje)}</p>
 <section class="tarjeta"><h2>Sesión</h2><p>Ingresaste como {html.escape(usuario)}.</p><form method="post"><button name="accion" value="salir">Cerrar sesión</button>
@@ -765,7 +768,7 @@ def cuenta(usuario, mensaje="", mal=False):
 <section class="tarjeta"><h2>Cambiar la clave</h2><p class="ayuda">Diez letras o más. Al cambiarla se cierra la sesión en los demás aparatos.</p><form method="post"><input type="text" name="usuario" value="{html.escape(usuario)}" autocomplete="username" hidden>
 <div class="fila"><label for="actual">Clave actual</label><input type="password" id="actual" name="actual" autocomplete="current-password" maxlength="200" required></div>
 <div class="fila"><label for="nueva">Clave nueva</label><input type="password" id="nueva" name="nueva" autocomplete="new-password" minlength="10" maxlength="200" required></div>
-<button name="accion" value="clave">Cambiar la clave</button></form></section>{avisos}""", "/cuenta")
+<button name="accion" value="clave">Cambiar la clave</button></form></section>{avisos}{bajar}""", "/cuenta")
 
 
 def personas(hay, yo, quitar="", mensaje="", mal=False, nombre="", clave=None):
@@ -790,7 +793,13 @@ def personas(hay, yo, quitar="", mensaje="", mal=False, nombre="", clave=None):
 <div class="fila"><label for="permiso">Permiso</label><select id="permiso" name="permiso">{opciones(PERMISOS.items(), "mirar")}</select></div><button name="accion" value="agregar">Agregar</button></form></section>""", "/personas")
 
 
-PAGINAS = {"/": camaras_en_vivo, "/camara": una_camara, "/historial": historial, "/historial/ver": ver, "/buscar": encontrar, "/grabaciones": grabaciones, "/guardados": guardados, "/casos": casos, "/casos/ver": ver_caso, "/movimiento": movimiento, "/ajustes": ajustes, "/estadisticas": estadisticas}
+def telefono(q):
+    """Adentro de la aplicación este enlace abre su propia pantalla: acá solo se llega con un navegador."""
+    return marco("Usar un teléfono como cámara", """<section class="tarjeta"><p>Un teléfono Android puede quedar fijo, mirando un lugar, como una cámara más: graba, reconoce y avisa.</p>
+<p>Se hace desde la aplicación AIcam, en el teléfono que va a ser la cámara: Ajustes, Usar este teléfono como cámara.</p><p><a class="boton" href="/cuenta">Descargar la aplicación, en Cuenta</a></p></section>""", "/telefono")
+
+
+PAGINAS = {"/": camaras_en_vivo, "/telefono": telefono, "/camara": una_camara, "/historial": historial, "/historial/ver": ver, "/buscar": encontrar, "/grabaciones": grabaciones, "/guardados": guardados, "/casos": casos, "/casos/ver": ver_caso, "/movimiento": movimiento, "/ajustes": ajustes, "/estadisticas": estadisticas}
 
 
 def probar():
@@ -887,8 +896,11 @@ def probar():
     e.update(label="person")
     e["caja"] = [.41, .1, .76, 1]
     assert lugar(e["caja"]) == "en el centro, es una parte grande de la imagen" and lugar([0, .8, .1, .95]) == "abajo a la izquierda, es muy chico en la imagen"
+    e["foto"] = e["start_time"]
+    h2 = ver({"id": "1-a"})
+    assert "Es la imagen exacta de las " in h2 and h2.index("recuadro") < h2.index("<video") and f"snapshot.jpg?{e['foto']}" in h2
     assert "left:41.00%;top:10.00%;width:35.00%" in ver({"id": "1-a"}) and "recuadro bajo" in ver({"id": "1-a"})
-    del e["caja"]
+    del e["caja"], e["foto"]
     assert "recuadro" not in ver({"id": "1-a"})
     antes, buscar.preguntar = buscar.preguntar, lambda *a, **k: [["1", .2], ["9", .15], ["2", .1]]
     h = encontrar({"texto": '"><script> gato'})

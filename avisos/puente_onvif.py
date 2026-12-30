@@ -47,7 +47,7 @@ class Puente(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             raiz = ET.fromstring(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
-            c = next(c for c in camaras.cargar().values() if c["puerto"] == self.server.server_port)  # se lee cada vez: la ronda puede descubrir que gira al revés
+            c = next(c for c in camaras.cargar().values() if c.get("puerto") == self.server.server_port)  # se lee cada vez: la ronda puede descubrir que gira al revés
             cuerpo = sin_prefijos(invertir(raiz) if c["reves"] else raiz)
         except (ET.ParseError, ValueError, StopIteration):
             return self.send_error(400)
@@ -85,5 +85,5 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["probar"]:
         probar()
     else:
-        for puerto in [c["puerto"] for c in camaras.cargar().values()]:
+        for puerto in [c["puerto"] for c in camaras.cargar().values() if c.get("puerto")]:
             threading.Thread(target=ThreadingHTTPServer(("", puerto), Puente).serve_forever).start()

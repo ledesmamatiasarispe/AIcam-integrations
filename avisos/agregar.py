@@ -87,7 +87,7 @@ def agregar(host, usuario, clave, titulo):
     print(f"Modelo {modelo}: " + ("ya se conoce, uso su configuración guardada." if conocido else "es nuevo. Lo mido solo y queda guardado."))
     k = max([int(n[6:]) for n in hay], default=0) + 1
     n, pre = f"camara{k}", f"FRIGATE_CAM{k}_"
-    c = {"titulo": titulo, "modelo": modelo, "puerto": max([x["puerto"] for x in hay.values()], default=8898) + 1,
+    c = {"titulo": titulo, "modelo": modelo, "puerto": max([x.get("puerto", 0) for x in hay.values()], default=8898) + 1,
          "host": pre + "HOST", "usuario": pre + "USER", "clave": pre + "PASSWORD", "onvif": puerto}
     lineas = en_env(c["host"], host) + en_env(c["usuario"], usuario) + en_env(c["clave"], clave)
     with open(RAIZ + "/.env", "a", encoding="utf-8") as f:

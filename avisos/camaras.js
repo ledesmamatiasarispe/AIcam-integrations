@@ -16,7 +16,7 @@ for (const t of camaras) (async () => {
 (async () => {
   for (;;) {
     if (visible()) try {
-      const d = await datos(), todas = Object.values(d.camaras), mal = todas.filter((c) => !c.bien), sin = todas.filter((c) => c.bien && !c.graba);
+      const d = await datos(), todas = Object.values(d.camaras).filter((c) => !c.apagada), mal = todas.filter((c) => !c.bien), sin = todas.filter((c) => c.bien && !c.graba);
       for (const t of camaras) {
         const c = d.camaras[t.dataset.camara];
         if (!c) continue;
