@@ -35,14 +35,14 @@ Para actualizar: `git pull` y otra vez `./instalar.sh`.
 - `avisos/motor.py`: recibe las cámaras, detecta, reconoce caras, graba y guarda el historial.
 - `avisos/avisos.py`: la página web y los avisos. `ingreso.py` cuida la entrada; `marco.py` y `paginas.py` arman las páginas.
 - `avisos/ronda.py`: mueve las cámaras. En Avisos y horarios se elige si recorren, si quedan quietas y giran solo por una persona, o si no giran solas. El lugar donde quedan quietas está en `avisos-datos/ronda/<cámara>/casa.json`. `opinion.py`: revisa si lo detectado es de verdad una persona.
-- `avisos/mirada.py`: segunda mirada con un modelo más grande (RF-DETR medium), en la placa de video. Lo baja solo la primera vez. Confirma personas y busca animales que el modelo rápido no ve; si se cae, el resto sigue igual.
+- `avisos/mirada.py`: segunda mirada con un modelo más grande (RF-DETR medium), en la placa de video. Lo baja solo la primera vez. Decide si una persona es de verdad mirando la imagen entera, busca animales donde hubo movimiento y cada 8 segundos recorre cada cámara buscando personas, se mueva algo o no. Si se cae, el resto sigue igual.
 - `avisos/buscar.py`: buscar escribiendo, en castellano (SigLIP 2, corre en el procesador y se baja solo la primera vez, unos 700 MB).
 - `.env`, `avisos-datos/` y `grabaciones/`: direcciones, claves, datos y videos de ese equipo. No se suben.
 - `debian-automatico/`: instala Debian solo, al lado de Windows y sin pendrive.
 
 ## Cuánto guarda
 
-Todo el video 3 días, lo que tuvo movimiento fuera de lo habitual 7 días (un árbol que se mueve seguido deja de contar solo; se recuerda 3 días desde la última vez, aunque se reinicie, y si lo podan se olvida), y las personas y autos detectados 30 días.
+Todo el video 3 días, lo que tuvo movimiento fuera de lo habitual 7 días (un árbol que se mueve seguido deja de contar solo; se recuerda un día desde la última vez, aunque se reinicie, y si lo podan se olvida; en Ajustes, "Movimiento que se ignora", se ve pintado de verde), y las personas y autos detectados 30 días.
 
 ## Avisos fuera de horario
 
@@ -138,6 +138,7 @@ En Ajustes, "Lo que ve la IA" (`/avisos/ia`) muestra la cámara en vivo con los 
 
 El reconocimiento de caras corre en la misma PC. Se prende en "Avisos y horarios" y las personas se cargan en "Caras conocidas" (`/avisos/caras`).
 Cargar solo a quien dio permiso. Los recortes de caras sin nombre se borran a los 30 días.
+No hace falta subir fotos: con ponerle nombre a una detección de persona ("¿Quién es?") o a una cara sin nombre se crea el perfil, y las otras caras sin nombre que se parecen mucho toman el mismo. Lo sumado solo no sirve para sumar más.
 
 ## Agregar otra cámara
 

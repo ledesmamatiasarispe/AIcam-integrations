@@ -1,7 +1,7 @@
 """Motor: recibe el video de las cámaras, lo graba, reconoce y sigue lo que aparece, y guarda el historial.
 Uso: motor.py | motor.py probar
 Adentro corre go2rtc, que se conecta a cada cámara una sola vez y reparte el video. El puerto 5000 es solo para los otros contenedores: no pide ingreso."""
-import base64, contextlib, functools, json, math, operator, os, re, secrets, select, shutil, socket, sqlite3, statistics, subprocess, sys, tempfile, threading, time, wave
+import base64, contextlib, faulthandler, functools, json, math, operator, os, re, secrets, select, shutil, socket, sqlite3, statistics, subprocess, sys, tempfile, threading, time, wave
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
@@ -17,6 +17,7 @@ AJUSTES = {"todo": 3, "movimiento": 7, "personas": 30, "sensibilidad": 30, "cara
 MINIMO, CONFIRMA, SEVA, QUIETO, GIRO, CALLADA = .5, .7, 8, 10, .35, 45  # seguridad para mirar y para registrar; segundos sin verlo y sin moverse; parte de la imagen que cambia si gira la cámara; segundos sin terminar un tramo para dar por trabada la grabación
 RELOJ = "-use_wallclock_as_timestamps 1"  # la hora la pone esta PC: hay cámaras que cambian la suya de golpe, y la grabación quedaba esperando para siempre
 ZONAS = "/datos/zonas.json"  # {vista: [áreas de 0 a 1, con su tipo: "solo", avisar solo acá, o "nunca"]}
+ENTERA = 8  # cada cuántos segundos la segunda mirada ve la imagen entera de cada cámara. Tarda cerca de uno por imagen: con cuatro cámaras ocupa media placa
 BUSCA = {"cat": .5, "dog": .5, "person": .7}  # lo que se le cree a la segunda mirada. Vehículos no: de noche vio una bicicleta con .81 donde no había
 LIBRE = 20 << 30  # espacio que siempre tiene que quedar en el disco
 HABLA, HABLA_PESO = 30, 1_000_000  # segundos y bytes de un mensaje para el parlante
@@ -179,7 +180,7 @@ class Movimiento:
     Aprende solo qué partes se mueven siempre, como un árbol, y deja de prestarles atención. Lo de un rato lo olvida en unos minutos.
     Lo que se movió seguido se recuerda DURA días desde la última vez, aunque se apague el sistema: si el árbol crece o lo podan, se corrige solo. Donde hay alguien no aprende eso."""
     APRENDE, OLVIDA, NUEVO, FRENA = 20, 600, .5, 2  # segundos; desde cuánto se toma como fuera de lo habitual; y segundos hasta que la imagen se asienta después de girar
-    RATO, SEGUIDO, DURA = 10, .2, 3 * 86400  # segundos que se juntan; en qué parte de los últimos OLVIDA segundos tiene que haberse movido; y cuánto se recuerda. Medido el 29/12/2026: en el patio marca la mitad, y no tapa a nadie
+    RATO, SEGUIDO, DURA = 10, .6, 86400  # segundos que se juntan; en qué parte de los últimos OLVIDA segundos tiene que haberse movido; y cuánto se recuerda. Medido el 30/12/2026 con 15 horas de un día de viento: en el patio ignora un cuarto de la imagen en promedio; con .2, que ignoraba el 71 %, quedaba tapado casi todo
 
     def __init__(s, mueve=False, archivo=None):
         import numpy as np
@@ -246,6 +247,15 @@ class Movimiento:
         s.vista = v
         return v[1]
 
+    def sabido(s):
+        """Cuánto se espera que se mueva cada lugar de la grilla, de 0 a 1. Desde 1 - NUEVO, lo que se mueva ahí no llama la atención."""
+        import numpy as np
+        return np.where(time.time() - s.vista[3] < s.DURA, 1, s.habitual)
+
+    def ignora(s):
+        """La grilla de lugares que ahora no llaman la atención, o None si la imagen todavía no se asentó."""
+        return None if s.habitual is None or s.falta else s.sabido() >= 1 - s.NUEVO
+
     def pasar(s, gris, minimo):
         """gris: 320 x 180. Devuelve (cajas de 0 a 1 con movimiento fuera de lo habitual, primero lo más llamativo, si está girando)."""
         import cv2, numpy as np
@@ -264,7 +274,7 @@ class Movimiento:
         alto, ancho = gris.shape
         cajas = [cv2.boundingRect(c) for c in cv2.findContours(cambio, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0] if cv2.contourArea(c) > minimo]
         ahora, raras, nuevas = np.zeros(s.habitual.shape, bool), np.zeros(s.habitual.shape, bool), []
-        habitual = np.where(time.time() - s.vista[3] < s.DURA, 1, s.habitual)
+        habitual = s.sabido()
         for x, y, w, h in cajas:
             celdas = np.s_[y // 10:-(-(y + h) // 10), x // 10:-(-(x + w) // 10)]
             ahora[celdas] = True
@@ -399,7 +409,7 @@ class Vista(threading.Thread):
         s.ancho, s.alto = c["ancho"], c["alto"]
         s.cuadro, s.hora, s.seguidor, s.mov, s.zonas, s.movidas, s.activos = None, 0, Seguidor(), Movimiento(bool(c.get("ruta")) and nombre in ronda.CAMARAS, f"{DATOS}/habitual-{nombre}.npz"), [], [], []
         s.movido = deque(maxlen=CADA * 120)  # (hora, celdas, todas) de los cuadros con movimiento, para saber qué tramos guardar más días
-        s.lento, s.grabado = 0, time.time()
+        s.lento, s.grabado, s.entera = 0, time.time(), 0  # entera: cuándo la segunda mirada vio toda la imagen
         s.pedido, s.hallado, s.giro, s.preguntado, s.hallo, s.lugares, s.miradas = None, None, 0, 0, 0, deque(maxlen=200), deque()  # para la segunda mirada: qué mirar, qué encontró, y las horas de todo eso
         s.sabidos = deque(maxlen=50)  # (qué, caja) de los OTROS que estuvieron quietos: si se tapan y vuelven a verse, no son nuevos
 
@@ -600,10 +610,14 @@ class Vista(threading.Thread):
             s.historial.hacer("UPDATE eventos SET hasta = ?, visto = ?, seguridad = ? WHERE id = ?", o["visto"], o["visto"], o["seguridad"], o["id"])
 
     def jpg(s, alto=0, marcas=False, calidad=80):
-        import cv2
+        import cv2, numpy as np
         if s.cuadro is None or time.time() - s.hora > 10:
             return None
         color = cv2.cvtColor(s.cuadro, cv2.COLOR_YUV2BGR_NV12)
+        if "ignorado" in (marcas or ()) and (verde := s.mov.ignora()) is not None:
+            verde = cv2.resize(verde.astype(np.uint8), (s.ancho, s.alto), interpolation=cv2.INTER_NEAREST)
+            color[verde > 0] = (color[verde > 0] * .55 + np.array((0, 200, 0)) * .45).astype(np.uint8)
+            cv2.drawContours(color, cv2.findContours(verde, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)[0], -1, (0, 255, 0), 3)
         for x, y, k in s.zonas if "zonas" in (marcas or ()) else []:
             cv2.rectangle(color, (x, y), (x + k, y + k), (0, 220, 0), 2)
         for x0, y0, x1, y1 in s.movidas if "movimiento" in (marcas or ()) else []:
@@ -619,20 +633,33 @@ def preguntar(v, mirar=mirada.mirar):
     pedido, v.pedido = v.pedido, None
     if not pedido:
         return False
-    hora, nv12, (x, y, k), medio = pedido
+    hora, nv12, (x, y, k, *l), medio = pedido
+    entera, l = bool(l), l[0] if l else k  # con cuatro números es la imagen entera: ahí solo personas, porque a una chapa quieta en el pasto le dice «gato» con .86
     v.preguntado = hora
-    v.miradas.append((hora, medio))
-    r = mirar(cv2.imencode(".jpg", cv2.cvtColor(nv12, cv2.COLOR_YUV2BGR_NV12)[y:y + k, x:x + k], [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes())
-    if r and (r := [(que, seguro, (x + a * k, y + b * k, x + c * k, y + d * k)) for que, seguro, (a, b, c, d) in r if seguro >= BUSCA.get(que, 9)]):
+    if medio:
+        v.miradas.append((hora, medio))
+    r = mirar(cv2.imencode(".jpg", cv2.cvtColor(nv12, cv2.COLOR_YUV2BGR_NV12)[y:y + l, x:x + k], [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes())
+    if r and (r := [(que, seguro, (x + a * k, y + b * l, x + c * k, y + d * l)) for que, seguro, (a, b, c, d) in r if seguro >= BUSCA.get(que, 9) and (que == "person" or not entera)]):
         v.hallado, v.hallo = (hora, nv12, ronda.juntar(r)), hora
     return True
+
+
+def recorrer(vistas, ahora):
+    """Le toca a la segunda mirada ver la imagen entera de una cámara, se mueva algo o no: así encuentra también lo que el motor no vio y lo que está donde se ignora el movimiento.
+    Devuelve la cámara, o None si todas se miraron hace poco."""
+    v = min((v for v in vistas if v.cuadro is not None and ahora - v.hora < 2 and not v.mov.falta), key=lambda v: v.entera, default=None)
+    if not v or ahora - v.entera < ENTERA:
+        return None
+    v.entera = ahora
+    v.pedido = v.hora, v.cuadro, (0, 0, v.ancho, v.alto), None
+    return v
 
 
 def turnos():
     """Una imagen por vez entre todas las cámaras: primero donde recién encontró algo, después la que espera hace más."""
     while True:
         try:
-            v = min((v for v in list(todas.values()) if v.pedido), key=lambda v: (time.time() - v.hallo > 12, v.preguntado), default=None)
+            v = recorrer(list(todas.values()), time.time()) or min((v for v in list(todas.values()) if v.pedido), key=lambda v: (time.time() - v.hallo > 12, v.preguntado), default=None)
             if not v or not preguntar(v) or time.time() - mirada.falla[0] < 20:
                 time.sleep(.2)
         except Exception as x:
@@ -646,7 +673,8 @@ class Caras:
     ORIGEN = "https://github.com/opencv/opencv_zoo/raw/main/models/"
     MODELOS = {"cara.onnx": ("face_detection_yunet/face_detection_yunet_2023mar.onnx", "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
                "quien.onnx": ("face_recognition_sface/face_recognition_sface_2021dec.onnx", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79")}
-    PARECIDO = .42  # el autor del modelo recomienda .363; más alto, para no ponerle nombre a un extraño
+    # Medido el 2026-12-30 con 356 caras de estas cámaras: de 29 parejas de detecciones que estaban a la vez, se confunden 5 con .5 y 2 con .6, y esas 2 parecen ser la misma persona contada dos veces.
+    PARECIDO, SEGURO = .5, .6  # para reconocer en vivo, que además pide dos miradas; y para ponerle nombre solo a lo que ya pasó
 
     def __init__(s):
         s.candado, s.sabe, s.hechas = threading.RLock(), None, {}
@@ -694,15 +722,21 @@ class Caras:
         """Aprende las fotos cargadas. Las que ya conoce no las vuelve a mirar."""
         import cv2, numpy as np
         nuevo = {}
-        for n in s.personas():
+        for n in [*s.personas(), s.SIN]:
             for a in s.fotos(n):
                 ruta = f"{s.CARPETA}/{n}/{a}"
                 if ruta not in s.hechas:
                     img = cv2.imread(ruta)
-                    s.hechas[ruta] = None if img is None else s.sacar(cv2.copyMakeBorder(img, *[max(img.shape) // 4] * 4, cv2.BORDER_REPLICATE))
+                    if img is None:
+                        s.hechas[ruta] = None
+                    elif img.shape[:2] == (112, 112):  # ya es una cara recortada y derecha: buscarla de nuevo ahí falla en la mayoría
+                        s.hechas[ruta] = s.quien.feature(img)[0].copy(), img
+                    else:
+                        s.hechas[ruta] = s.sacar(cv2.copyMakeBorder(img, *[max(img.shape) // 4] * 4, cv2.BORDER_REPLICATE))
                 if s.hechas[ruta]:
                     v = s.hechas[ruta][0]
                     nuevo.setdefault(n, []).append(v / np.linalg.norm(v))
+        s.sin = nuevo.pop(s.SIN, []), [a for a in s.fotos(s.SIN) if s.hechas[f"{s.CARPETA}/{s.SIN}/{a}"]]  # las que no tienen nombre
         s.sabe = nuevo
 
     def personas(s):
@@ -736,6 +770,37 @@ class Caras:
         if o["caras"] <= 3:
             os.makedirs(f"{s.CARPETA}/{s.SIN}", exist_ok=True)
             cv2.imwrite(f"{s.CARPETA}/{s.SIN}/{ahora:.2f}-{o['id'][-6:]}.jpg", r[1])
+
+    def nombrar(s, n, cual, recorte=None):
+        """Las caras de una detección son de n; sin n, vuelven a quedar sin nombre. cual: el final de su id. recorte: la persona en la foto, por si no se guardó ninguna cara.
+        Devuelve (cuántas caras tiene de esa detección, el final del id de las otras detecciones que son la misma persona)."""
+        import cv2, numpy as np
+        with s.candado:
+            if s.sabe is None:
+                s.cargar()
+            def pasar(de, a, sola=False):  # la s marca las que se sumaron solas
+                os.makedirs(f"{s.CARPETA}/{n or s.SIN}", exist_ok=True)
+                os.replace(f"{s.CARPETA}/{de}/{a}", f"{s.CARPETA}/{n or s.SIN}/{a.replace('s-', '-').replace('-', 's-' if sola else '-')}")
+            suyas = [(d, a) for d in [*s.personas(), s.SIN] for a in s.fotos(d) if a.endswith(f"-{cual}.jpg")]
+            [pasar(d, a) for d, a in suyas]
+            s.sabe = s.sabe or {}
+            if n and not suyas and (r := s.sacar(recorte, 24)):
+                os.makedirs(f"{s.CARPETA}/{n}", exist_ok=True)
+                cv2.imwrite(f"{s.CARPETA}/{n}/{time.time():.2f}-{cual}.jpg", r[1])
+                suyas = [r]
+            s.leer()
+            otras = set()
+            if n and suyas:
+                firmes = [r[0] / np.linalg.norm(r[0]) for a in s.fotos(n) if "s-" not in a and (r := s.hechas[f"{s.CARPETA}/{n}/{a}"])]  # las que puso una persona: así un error no arrastra a otro
+                for v, a in zip(*s.sin):
+                    if s.parecido(v)[1] == n and max((float(v @ f) for f in firmes), default=0) >= s.SEGURO:
+                        pasar(s.SIN, a, True)
+                        otras.add(a[:-4].rpartition("-")[2])
+                s.leer()
+            for d in s.personas():
+                if not s.fotos(d):
+                    os.rmdir(f"{s.CARPETA}/{d}")
+            return len(suyas), otras
 
     def agregar(s, n, datos):
         import cv2, numpy as np
@@ -1054,6 +1119,12 @@ class Pedidos(BaseHTTPRequestHandler):
         pass
 
 
+class Servidor(ThreadingHTTPServer):
+    def service_actions(s):
+        """Se llama sola dos veces por segundo. Si deja de pasar un minuto, el motor quedó trabado: escribe en qué estaba cada hilo y sale, y Docker lo prende de nuevo."""
+        faulthandler.dump_traceback_later(60, exit=True)
+
+
 def responder(metodo, partes, q, cuerpo):
     no = ({"message": "no existe"}, 404)
     match metodo, partes:
@@ -1086,6 +1157,17 @@ def responder(metodo, partes, q, cuerpo):
             d = json.loads(cuerpo)
             historial.hacer("UPDATE eventos SET nombre = ? WHERE id = ? AND que != 'person' AND (NOT ? OR nota IS NULL OR nota NOT LIKE 'Marcada a mano%')", str(d["nombre"])[:40] or None, i, bool(d.get("solo")))
             return {}
+        case "POST", ["events", i, "quien"] if (e := next((e for e in historial.eventos({"id": i}) if e["label"] == "person"), None)):
+            import cv2
+            n = str(json.loads(cuerpo)["nombre"])
+            if n and (not re.fullmatch(r"[^\W_][\w-]{0,39}", n) or n.lower() == "train"):
+                raise ValueError("ese nombre no sirve")
+            foto = cv2.imread(f"{DATOS}/fotos/{e['id']}-grande.jpg") if e["caja"] else None
+            if foto is not None:
+                (alto, ancho), (x0, y0, x1, y1) = foto.shape[:2], e["caja"]
+                foto = foto[int(y0 * alto):math.ceil(y1 * alto), int(x0 * ancho):math.ceil(x1 * ancho)]
+            cuantas, otras = quien_es(n, i[-6:], foto)
+            return {"caras": cuantas, "otras": otras}
         case "POST", ["nombres"]:  # cambiar un nombre en todo el historial, o borrarlo si el nuevo está vacío
             d = json.loads(cuerpo)
             historial.hacer("UPDATE eventos SET nombre = ? WHERE nombre = ? AND que != 'person'", str(d["a"])[:40] or None, str(d["de"]))
@@ -1136,6 +1218,9 @@ def responder(metodo, partes, q, cuerpo):
             if not antes or not despues:
                 return no
             return {"cambio": round(cuanto_cambio(antes, despues), 3), "fotos": [base64.b64encode(cv2.imencode(".jpg", f[-1])[1]).decode() for f in (antes, despues)]}
+        case "GET", ["ignorado", n] if n in todas:  # en qué parte de la imagen, y de cada noveno, el movimiento no llama la atención
+            m = todas[n].mov.ignora()
+            return None if m is None else {"total": float(m.mean()), "partes": [[float(p.mean()) for p in (f[:, :11], f[:, 11:21], f[:, 21:])] for f in (m[:6], m[6:12], m[12:])]}
         case "GET", ["movimiento", n]:
             m = mascara(*(min(max(float(q[k]), 0), 1) for k in ("izquierda", "derecha", "arriba", "abajo")))
             cual = "todas" if q.get("todo") == "1" else "celdas"
@@ -1159,7 +1244,7 @@ def responder(metodo, partes, q, cuerpo):
         case metodo, ["faces", n, *resto] if re.fullmatch(r"[\w-]{1,40}", n) and (n[0] != "_" or n == caras.SIN):
             return pedido_caras(metodo, n, resto, cuerpo) or no
         case "GET", [n, "latest.jpg"] if n in todas:
-            b = todas[n].jpg(min(int(q.get("h") or 0), 1080), [k for k, v in (("zonas", "regions"), ("movimiento", "motion")) if q.get(v) == "1"])
+            b = todas[n].jpg(min(int(q.get("h") or 0), 1080), [k for k, v in (("zonas", "regions"), ("movimiento", "motion"), ("ignorado", "ignorado")) if q.get(v) == "1"])
             return (b, 200, "image/jpeg") if b else ({"message": "sin imagen"}, 503)
     return no
 
@@ -1203,6 +1288,18 @@ def peso(historial, g):
     return r
 
 
+def quien_es(n, cual, recorte=None):
+    """Le pone nombre a la persona de una detección y a las otras detecciones donde la cara es la misma. Devuelve (caras que se le vieron, cuántas otras)."""
+    cuantas, otras = caras.nombrar(n, cual, recorte)
+    historial.hacer("UPDATE eventos SET nombre = ? WHERE que = 'person' AND substr(id, -6) = ?", n or None, cual)
+    for v in todas.values():
+        for o in list(v.seguidor.objetos):
+            if o["que"] == "person" and o["id"][-6:] == cual:
+                o["nombre"] = n or None
+    hechas = historial.hacer("UPDATE eventos SET nombre = ? WHERE que = 'person' AND nombre IS NULL AND substr(id, -6) IN (SELECT value FROM json_each(?)) RETURNING id", n, json.dumps(sorted(otras - {cual})))
+    return cuantas, len(hechas)
+
+
 def pedido_caras(metodo, n, resto, cuerpo):
     propia = lambda a: a in caras.fotos(n)
     match metodo, resto:
@@ -1216,8 +1313,7 @@ def pedido_caras(metodo, n, resto, cuerpo):
             if n != caras.SIN and not caras.fotos(n) and os.path.isdir(f"{caras.CARPETA}/{n}"):
                 os.rmdir(f"{caras.CARPETA}/{n}")
         case "POST", ["es", a] if n != caras.SIN and a in caras.fotos(caras.SIN):  # una cara sin nombre es de esta persona
-            os.makedirs(f"{caras.CARPETA}/{n}", exist_ok=True)
-            os.replace(f"{caras.CARPETA}/{caras.SIN}/{a}", f"{caras.CARPETA}/{n}/{a}")
+            return {"otras": quien_es(n, a[:-4].rpartition("-")[2])[1]}
         case _:
             return None
     with caras.candado:
@@ -1315,17 +1411,29 @@ def probar():
     with tempfile.TemporaryDirectory() as tmp:
         for alguien in (True, False):
             m = Movimiento(False, tmp + "/h.npz")
-            for _ in range(305 * CADA):  # cinco minutos de viento
+            for _ in range(605 * CADA):  # diez minutos de viento
                 m.alguien = alguien
                 hojas()
             m = Movimiento(False, tmp + "/h.npz")  # se reinició
             m.pasar(base, 30)
+            assert m.ignora().any() != alguien and m.ignora().mean() < .3
             assert any([hojas() for _ in range(4)]) == alguien and max(len(hojas(True)) for _ in range(4)) == 1 + alguien, alguien  # se acuerda, salvo que ahí hubiera alguien
         m.vista[3] -= m.DURA
         m.habitual[:] = 0
-        assert any([hojas() for _ in range(4)])  # tres días sin moverse: se olvidó
+        assert any([hojas() for _ in range(4)])  # un día sin moverse: se olvidó
+        w = Vista("w", "x", {"ancho": 640, "alto": 360, "ruta": ""}, None, None)
+        w.cuadro, w.hora, w.mov = np.full((540, 640), 128, np.uint8), time.time(), Movimiento()
+        assert w.mov.ignora() is None and w.jpg(marcas=["ignorado"])  # recién prendida: no hay nada que pintar
+        w.mov.habitual = np.zeros((18, 32), np.float32)
+        w.mov.habitual[:6, :11] = .6
+        verde = cv2.imdecode(np.frombuffer(w.jpg(marcas=["ignorado"]), np.uint8), 1).astype(int)
+        assert verde[60, 100, 1] > verde[60, 100, 2] + 40 and abs(verde[300, 500, 1] - verde[300, 500, 2]) < 8
+        todas["w"] = w
+        r = responder("GET", ["ignorado", "w"], {}, b"")
+        assert r["partes"] == [[1, 0, 0], [0, 0, 0], [0, 0, 0]] and round(r["total"], 3) == .115, r
+        del todas["w"]
         gira = Movimiento(True, tmp + "/g.npz")
-        for k in range(310 * CADA):
+        for k in range(610 * CADA):
             c = mira(60)
             c[20:60, 20:60] = 255 * (k // 2 % 2)
             gira.pasar(c, 30)
@@ -1379,6 +1487,11 @@ def probar():
     v.giro = 106
     v.segunda(nv, 106)
     assert len(ids) == 2  # la cámara giró: esa respuesta ya no sirve
+    v.cuadro, v.hora, v.entera, antes = nv, 200, 200 - ENTERA, len(v.miradas)
+    assert recorrer([v], 200) is v and preguntar(v, lambda _: [("person", .9, (.5, .5, .75, 1))]) and v.hallado[2] == [("person", .9, (.5 * v.ancho, .5 * v.alto, .75 * v.ancho, v.alto))] and len(v.miradas) == antes, v.hallado
+    v.hallado, v.pedido = None, (200, nv, (0, 0, v.ancho, v.alto), None)
+    assert preguntar(v, gato) and not v.hallado  # animales, solo donde hubo movimiento
+    assert not recorrer([v], 201) and not recorrer([v], 200 + 2 * ENTERA)  # recién la miró; y sin imagen nueva no hay nada que mirar
     v.pedido = (100, nv, (0, 0, 320), (0, 0))
     assert preguntar(v, lambda *_: None) and not v.hallado  # sin segunda mirada todo sigue igual
     global DATOS
@@ -1470,6 +1583,36 @@ def probar():
         w.anotar(o, gris, 61)
         assert otra.eventos({})[0]["foto"] == 61
         DATOS, ajustes_vivos["caras"] = base_datos, sin_caras
+        # ponerle nombre a una persona desde su detección
+        class Quien:  # la cara la describen dos puntos de la imagen
+            feature = lambda s, img: np.array([[float(img[20, 20, 0]), float(img[90, 90, 0])]], np.float32) + 1
+        global caras, historial
+        antes_, c = globals().get("caras"), Caras()
+        antes_h, historial, caras = globals().get("historial"), otra, c
+        c.CARPETA, c.sabe, c.quien = d + "/caras", {}, Quien()
+        def cara(nombre, a, b):
+            os.makedirs(os.path.dirname(f"{c.CARPETA}/{nombre}"), exist_ok=True)
+            img = np.zeros((112, 112, 3), np.uint8)
+            img[:56], img[56:] = a, b
+            cv2.imwrite(f"{c.CARPETA}/{nombre}.png", img), os.replace(f"{c.CARPETA}/{nombre}.png", f"{c.CARPETA}/{nombre}.jpg")
+        cara("_sin_nombre/5.10-aaaaaa", 200, 0), cara("_sin_nombre/6.10-bbbbbb", 200, 20), cara("_sin_nombre/7.10-cccccc", 0, 200), cara("_sin_nombre/8.10-dddddd", 100, 220)
+        for k in "abcd":
+            otra.hacer("INSERT INTO eventos(id, camara, que, desde) VALUES(?, 'c', 'person', 5)", "5-" + k * 6)
+        nombres = lambda: [f[0] for f in otra.hacer("SELECT nombre FROM eventos WHERE id LIKE '5-%' ORDER BY id")]
+        nombra = lambda i, n: responder("POST", ["events", i, "quien"], {}, json.dumps({"nombre": n}).encode())
+        assert nombra("5-aaaaaa", "Ana") == {"caras": 1, "otras": 1} and nombres() == ["Ana", "Ana", None, None]
+        assert c.fotos("Ana") == ["5.10-aaaaaa.jpg", "6.10s-bbbbbb.jpg"] and len(c.sabe["Ana"]) == 2  # la s: se sumó sola, y no sirve para sumar otras
+        assert nombra("5-bbbbbb", "Eva") == {"caras": 1, "otras": 0} and nombres()[:2] == ["Ana", "Eva"] and c.fotos("Eva") == ["6.10-bbbbbb.jpg"]  # corregida a mano
+        assert nombra("5-bbbbbb", "") == {"caras": 1, "otras": 0} and nombres()[1] is None and c.personas() == ["Ana"] and "6.10-bbbbbb.jpg" in c.fotos(c.SIN)
+        assert pedido_caras("POST", "Leo", ["es", "7.10-cccccc.jpg"], b"") == {"otras": 1} and nombres()[2:] == ["Leo", "Leo"]
+        for malo in ("../x", "_x", "train", "<x>"):
+            try:
+                nombra("5-aaaaaa", malo)
+            except ValueError:
+                continue
+            raise AssertionError(malo)
+        assert nombra("9-zzzzzz", "Ana") == ({"message": "no existe"}, 404)
+        historial, caras = antes_h, antes_
         h.hacer("UPDATE eventos SET desde = 10, revisado = 1")
         assert not hay(sinver="1") and Historial(d + "/x/m.db").eventos({})[0]["revisado"]
         h.hacer("UPDATE eventos SET hasta = NULL")
@@ -1501,7 +1644,7 @@ def probar():
             vieja.execute("CREATE TABLE guardados(id INTEGER PRIMARY KEY, camara TEXT, desde REAL, hasta REAL, nombre TEXT, evento TEXT UNIQUE)")
             vieja.execute("INSERT INTO guardados VALUES(7, 'c', 12, 18, 'Uno', '1-a')")
         vieja.close()
-        global historial
+
         for _ in range(2):
             historial = Historial(d + "/vieja.db")
             assert [tuple(g) for g in historial.hacer("SELECT * FROM guardados")] == [(7, "c", 12, 18, "Uno", "1-a", None)]
@@ -1652,6 +1795,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["probar"]:
         probar()
         sys.exit()
+    import cv2, numpy, openvino  # antes que los hilos: así no los cargan varios a la vez
     os.umask(0o077)
     for d in ("fotos", "clips"):
         os.makedirs(f"{DATOS}/{d}", exist_ok=True)
@@ -1667,4 +1811,4 @@ if __name__ == "__main__":
             threading.Thread(target=oir, args=(n, v.c, historial, v), daemon=True).start()
     threading.Thread(target=turnos, daemon=True).start()
     threading.Thread(target=limpiar, args=(historial,), daemon=True).start()
-    ThreadingHTTPServer(("", 5000), Pedidos).serve_forever()
+    Servidor(("", 5000), Pedidos).serve_forever()

@@ -1,5 +1,5 @@
 """Páginas de todos los días: cámaras en vivo, historial, grabaciones, cuenta e ingreso."""
-import html, json, os, sys, time
+import html, json, os, re, sys, time
 from datetime import datetime, timedelta
 from urllib.error import HTTPError
 from urllib.parse import parse_qsl, quote, urlencode
@@ -374,7 +374,7 @@ def tramo(e):
 
 HECHO = {"guardar": "Guardada. No se borra sola, pase el tiempo que pase.", "soltar": "Ya no está guardada. Se borra cuando cumpla su plazo.",
          "falsa": "Anotado: era una falsa alarma. Si se repite algo muy parecido en esta cámara, los dos modelos van a pedir más seguridad.", "falsa-sonido": "Anotado: era una falsa alarma. Con tres en esta cámara, ese sonido va a necesitar más seguridad para avisar. En el Historial queda igual.",
-         "falsa-grave": "Anotado: era una falsa alarma. Los avisos de este sonido no cambian: con algo así es mejor que sobre un aviso.", "real": "Anotado: era de verdad.", "otra": "Anotado: se había confundido.", "nombre": "Anotado. Con tres ejemplos en esta cámara, las muy parecidas van a salir con ese nombre.", "borrar": "Borrado: ya no aprende de esta."}
+         "falsa-grave": "Anotado: era una falsa alarma. Los avisos de este sonido no cambian: con algo así es mejor que sobre un aviso.", "real": "Anotado: era de verdad.", "otra": "Anotado: se había confundido.", "nombre": "Anotado. Con tres ejemplos en esta cámara, las muy parecidas van a salir con ese nombre.", "sin-nombre": "Le saqué el nombre.", "borrar": "Borrado: ya no aprende de esta."}
 
 
 def en_palabras(que):
@@ -386,19 +386,37 @@ def respuesta(m):
     return (f"era {en_palabras(m['es'])}" + f", {m['nombre']}" * bool(m["nombre"])) if m["es"] else "era una falsa alarma"
 
 
+def quien(e, id=""):
+    """Para ponerle nombre a una persona desde su detección: con eso alcanza para que quede como conocida."""
+    sabidas = "".join(f'<option value="{html.escape(n.replace("_", " "))}">' for n in motor("faces") if n != "train")
+    ya = html.escape((e["sub_label"] or "").replace("_", " "))
+    return f"""<h3>¿Quién es?</h3><p class="ayuda">Si se le ve la cara, queda como persona conocida, y las otras detecciones con la misma cara reciben el nombre solas.</p><form method="post" class="renglon">{id}<p><label for="persona">Nombre</label><input type="text" id="persona" name="nombre" value="{ya}" maxlength="40" autocomplete="off" list="conocidas"{"" if ya else " required"}></p><datalist id="conocidas">{sabidas}</datalist><button class="segundo" name="accion" value="nombre">{"Cambiar el nombre" if ya else "Ponerle nombre"}</button></form>"""
+
+
+def dicho(h):
+    """El mensaje de lo que se acaba de hacer. Al nombrar a alguien viene quien-caras-otras."""
+    if not (m := re.fullmatch(r"quien-(\d{1,4})-(\d{1,4})", h or "", re.ASCII)):
+        return HECHO.get(h, "")
+    caras, otras = map(int, m.groups())
+    if not caras:
+        return "Le puse el nombre a esta detección. No se le ve bien la cara, así que con esta no alcanza para reconocer a esa persona en otras."
+    return "Le puse el nombre, y desde ahora la reconoce. " + ("No encontré otras detecciones con la misma cara." if not otras else "También se lo puse a otra detección con la misma cara." if otras == 1 else f"También se lo puse a otras {otras} detecciones con la misma cara.")
+
+
 def opinar(e, id=""):
     """Los botones para contestar si acertó. id: campo escondido, cuando la página no es la de esa detección."""
     m, que = aprender.marca(e["id"]), e["label"]
     boton = lambda accion, texto: f'<button class="segundo" name="accion" value="{accion}">{texto}</button>'
+    es_quien = quien(e, id) if que == "person" and not e["descartada"] else ""
     if m:
-        return f'<p>Ya contestaste: {html.escape(respuesta(m))}.</p><form method="post" class="botones">{id}{boton("borrar", "Borrar lo que contesté")}</form>'
+        return es_quien + f'<p>Ya contestaste: {html.escape(respuesta(m))}.</p><form method="post" class="botones">{id}{boton("borrar", "Borrar lo que contesté")}</form>'
     si, no = (boton("real", f"Descartó mal: era {en_palabras(que)}"), boton("falsa", "Estuvo bien descartarla")) if e["descartada"] else (boton("real", f"Estuvo bien: era {en_palabras(que)}"), boton("falsa", "Fue una falsa alarma"))
     r = f'<form method="post" class="botones">{id}{si}{no}</form>'
     if que in oido.SONIDOS:
         return r
     r += f"""<form method="post" class="renglon">{id}<p><label for="es">Si se confundió, qué era en realidad</label><select id="es" name="es">{opciones([("", "Elegí"), *((k, v[0].upper() + v[1:]) for k, v in UNO.items() if k != que)], "")}</select></p>{boton("otra", "Era otra cosa")}</form>"""
     if que == "person":
-        return r + '<p class="ayuda">Para que reconozca a una persona por su nombre está <a href="/avisos/caras">Caras conocidas</a>.</p>'
+        return r + es_quien
     sabidos = "".join(f'<option value="{html.escape(n)}">' for n, in aprender.hacer("SELECT DISTINCT nombre FROM marcas WHERE nombre != '' ORDER BY 1"))
     return r + f"""<form method="post" class="renglon">{id}<p><label for="nombre">Esto es… (un nombre, por ejemplo: Toby, o mi auto)</label><input type="text" id="nombre" name="nombre" maxlength="40" autocomplete="off" list="sabidos"></p><datalist id="sabidos">{sabidos}</datalist>{boton("nombre", "Ponerle ese nombre")}</form>"""
 
@@ -416,6 +434,14 @@ def calificar(e, accion, uno):
     """Anota la respuesta de una persona sobre una detección. Devuelve qué mensaje mostrar."""
     i, que, sonido, nombre = e["id"], e["label"], e["label"] in oido.SONIDOS, ""
     mandar = lambda a, d: motor(f"events/{quote(i, safe='')}/{a}", "POST", json.dumps(d).encode())
+    if accion == "nombre" and que == "person":
+        nombre = "_".join(uno("nombre").split())
+        if nombre and (not re.fullmatch(r"[^\W_][\w-]{0,39}", nombre) or nombre.lower() == "train") or not nombre and not e["sub_label"]:
+            raise Falta("El nombre solo puede tener letras, números y espacios.")
+        r = mandar("quien", {"nombre": nombre})
+        if nombre and not aprender.marca(i):
+            calificar(e, "real", uno)
+        return f"quien-{r['caras']}-{r['otras']}" if nombre else "sin-nombre"
     if accion == "borrar":
         if m := aprender.marca(i):
             deshacer(m)
@@ -424,8 +450,8 @@ def calificar(e, accion, uno):
     if accion == "otra" and (es not in UNO or es == que or sonido):
         raise Falta("Falta elegir qué era en realidad.")
     if accion == "nombre":
-        if que == "person" or sonido:
-            raise Falta("Los nombres de acá son para animales y cosas. Para las personas está Caras conocidas, en Ajustes.")
+        if sonido:
+            raise Falta("A un sonido no se le puede poner nombre.")
         if not (nombre := aprender.nombre_limpio(uno("nombre"))):
             raise Falta("Falta escribir el nombre.")
     foto = None
@@ -474,7 +500,7 @@ def ver(q):
         x0, y0, x1, y1 = (v * 100 for v in e["caja"])
         cuando = f"Es la imagen exacta de las {datetime.fromtimestamp(e['foto']):%H:%M:%S}, cuando mejor se vio. " if e.get("foto") else ""
         foto = f'<p>{cuando}El recuadro marca lo que la IA tomó como {html.escape(QUE.get(e["label"], e["label"]).lower())}: {lugar(e["caja"])}.</p><div class="cuadro">{foto}<div class="recuadro{" bajo" if y0 < 12 else ""}{" derecha" if x0 > 65 else ""}" aria-hidden="true" style="left:{x0:.2f}%;top:{y0:.2f}%;width:{x1 - x0:.2f}%;height:{y1 - y0:.2f}%"><span>{html.escape(que)}</span></div></div>'
-    return marco("Detección", f"""<p role="status" class="mensaje">{HECHO.get(q.get("hecho"), "")}</p><p class="ve">{html.escape(contar(e, camaras))}</p><p class="ayuda">{dia_en_palabras(d)}.</p>
+    return marco("Detección", f"""<p role="status" class="mensaje">{dicho(q.get("hecho"))}</p><p class="ve">{html.escape(contar(e, camaras))}</p><p class="ayuda">{dia_en_palabras(d)}.</p>
 <section class="tarjeta"><h2>{"Qué se detectó" if e.get("caja") else "Foto"}</h2>{foto}</section>
 <video class="video" id="video" controls playsinline preload="auto" aria-label="Video de la detección" src="/clip?{html.escape(rato)}"></video><p role="status" id="aviso"></p>
 <p class="botones"><button type="button" id="reproducir">Reproducir con sonido</button><a class="boton" href="/clip?{html.escape(rato)}&amp;bajar=1" download>Descargar el video</a><a class="boton segundo" href="/grabaciones?{html.escape(entera)}">Ver qué pasó antes y después</a>{siguiente}</p>
@@ -818,7 +844,9 @@ def probar():
         pedidos.append(ruta)
         if metodo == "POST":
             mandados.append((ruta, json.loads(datos)))
-            return {"id": 5}
+            return {"id": 5, "caras": 2, "otras": 3}
+        if ruta == "faces":
+            return {"Ana_Paz": ["1.jpg"], "train": []}
         if ruta == "casos":
             return [{"id": 3, "nombre": '"><script>', "cuantos": 2, "desde": t - 86400, "hasta": t}, {"id": 4, "nombre": "Vacío", "cuantos": 0, "desde": None, "hasta": None}]
         if ruta.startswith("casos/"):
@@ -931,7 +959,9 @@ def probar():
     abrir, urlopen, olvidar, opinion.olvidar = urlopen, lambda *a, **k: io.BytesIO(b"foto"), opinion.olvidar, lambda *a: None
     dice = lambda accion, **f: mandados.clear() or calificar(e, accion, lambda k: f.get(k, ""))
     h = ver({"id": "1-a"})
-    assert "Estuvo bien: era una persona" in h and "Fue una falsa alarma" in h and 'value="person"' not in h and "/avisos/caras" in h and 'name="nombre"' not in h.split("Agregar a un caso")[0]
+    assert "Estuvo bien: era una persona" in h and "Fue una falsa alarma" in h and 'value="person"' not in h and "¿Quién es?" in h
+    assert dice("nombre", nombre=" Ana  Paz ") == "quien-2-3" and mandados[0] == ("events/1-a/quien", {"nombre": "Ana_Paz"}) and mandados[1][1]["descartada"] is False and "¿Quién es?" in ver({"id": "1-a"}) and "a otras 3 detecciones" in dicho("quien-2-3") and "No se le ve bien" in dicho("quien-0-0") and not dicho("quien-<x>-1")
+    assert dice("borrar")
     assert dice("otra", es="dog") == "otra" and mandados == [("events/1-a/description", {"description": "Marcada a mano: en realidad era un perro.", "descartada": False, "que": "dog"})]
     e.update(label="dog", era="person")
     assert "se reconoció una persona" in razon(e) and "Ya contestaste: era un perro." in ver({"id": "1-a"}) and aprender.marca("1-a")["que"] == "person"
@@ -939,7 +969,7 @@ def probar():
     assert dice("borrar") == "borrar" and mandados == [("events/1-a/description", {"description": "<b>nota", "descartada": False, "que": "person"}), ("events/1-a/nombre", {"nombre": ""})] and not aprender.marca("1-a")
     e.update(label="person", descartada=True)
     assert "Descartó mal: era una persona" in ver({"id": "1-a"}) and "Estuvo bien descartarla" in ver({"id": "1-a"}) and dice("falsa") == "falsa" and mandados[0][1]["descartada"] and dice("borrar") and mandados[0][1] == {"description": "<b>nota", "descartada": True}
-    for accion, f in (("otra", {}), ("otra", {"es": "person"}), ("otra", {"es": "<x>"}), ("nombre", {"nombre": "Ana"})):  # a una persona no se le pone nombre
+    for accion, f in (("otra", {}), ("otra", {"es": "person"}), ("otra", {"es": "<x>"}), ("nombre", {"nombre": "<x>"}), ("nombre", {"nombre": "train"})):
         try:
             dice(accion, **f)
         except Falta:

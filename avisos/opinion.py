@@ -39,6 +39,11 @@ VISTA = .42
 # Medido el 2026-12-29 con 252 personas: por debajo de .15 hay 21, y ninguna por debajo de SEGURA. Marcando todas las falsas de esa cámara y ningún acierto, 1 de las 252
 # queda en manos de la placa; con tres personas mal marcadas como falsas, 2 en el peor caso. Los topes de la placa no se midieron: ver medir().
 CLIP, PLACA = (.04, .15), (.30, .55)
+# Quien decide es el modelo de la placa mirando la foto entera, no el recorte: así ve de qué es parte cada cosa. Medido el 2026-12-30 con detecciones reales: el caño, que en el
+# recorte llegó a .82, en la foto entera no pasa de .17; 24 de 24 personas dan .88 o más, y una medio tapada por un vidrio, .38 (.80 en el recorte). Dos falsas de día llegan a .40 y .50.
+# Entre los dos números decide lo demás.
+# Lo chico no se descarta por esto (GRANDE: qué parte de la foto ocupa): alguien lejos se pierde al achicar la imagen.
+NADIE, ALGUIEN, GRANDE = .2, .6, .04
 FALSAS, CUANTAS = "/datos/ronda/falsas", 80  # recortes, por cámara y por lo que se creyó ver; cuántos se recuerdan
 MARCADA = "Marcada a mano"  # así empieza la nota de lo que contestó una persona
 opiniones, primera, listo = {}, {}, []  # listo: el modelo, cuando terminó de cargar
@@ -54,8 +59,24 @@ def exigencias(gris, va):
     return mover(LIMITE_NOCHE if gris else LIMITE, *CLIP), mover(VISTA, *PLACA)
 
 
-def decidir(puntaje, gris, va, repetida, ve):
-    """Si es una persona. repetida: se parece a una falsa que anotó solo el sistema. ve: lo que dice la placa, o None si no se sabe."""
+def en_la_foto(foto, caja):
+    """Cuánto cree la placa que hay una persona en ese lugar, mirando la foto entera. None si no se sabe: no contesta, o es algo chico y no lo vio."""
+    if (r := mirada.mirar(foto)) is None:
+        return None
+    parte = lambda a, b: max(min(a[2], b[2]) - max(a[0], b[0]), 0) * max(min(a[3], b[3]) - max(a[1], b[1]), 0) / max((a[2] - a[0]) * (a[3] - a[1]), 1e-9)
+    cree = max((s for q, s, k in r if q == "person" and max(parte(k, caja), parte(caja, k)) > .6), default=0)
+    return cree if cree >= NADIE or (caja[2] - caja[0]) * (caja[3] - caja[1]) > GRANDE else None
+
+
+def decidir(puntaje, gris, va, repetida, ve, escena=None):
+    """Si es una persona. repetida: se parece a una falsa que anotó solo el sistema. ve: lo que dice la placa del recorte, y escena, de la foto entera; None si no se sabe."""
+    if escena is not None:
+        if escena >= ALGUIEN + .3 * max(va, 0):
+            return True
+        if escena < NADIE and va >= 0:
+            return False
+        if ve is not None and ve >= .75 and va <= 0:  # medio tapada
+            return True
     clip, placa = exigencias(gris, va)
     if puntaje < clip and (va < 0 or not es_persona(puntaje, gris)):
         return False
@@ -172,10 +193,12 @@ def pedir(ruta, datos=None):
         return r.read()
 
 
-def nota_de(que, vale_, va, puntaje, gris, otra, ve, parece):
+def nota_de(que, vale_, va, puntaje, gris, otra, ve, parece, escena=None):
     """Por qué se decidió eso, para el Historial. Nombra lo aprendido solo si sin eso la decisión era otra."""
     if que != "person":
         return "" if vale_ else "Descartada por lo que enseñaste: se parece a falsas alarmas que marcaste en esta cámara."
+    if escena is not None and vale_ == (escena >= ALGUIEN) and (vale_ or escena < NADIE):
+        return "Una segunda mirada confirmó que parece una persona." if vale_ else "No parece una persona: la segunda mirada no vio a nadie en ese lugar."
     if vale_:
         return "Se tomó como persona por lo que enseñaste: se parece a otras de esta cámara que se habían descartado mal." if va < 0 and not decidir(puntaje, gris, 0, otra, ve) else "Una segunda mirada confirmó que parece una persona."
     if va > 0 and decidir(puntaje, gris, 0, otra, ve):
@@ -216,21 +239,23 @@ def repasar(mirar, vistos, guardar, actividad):
                 vistos[i] = hash(recorte)
                 puntaje, parece, gris, numeros = mirar(recorte)
                 va, menos = aprender.comparar(numeros, camara, que, i)
+                escena = en_la_foto(pedir(f"/events/{i}/snapshot.jpg"), e["caja"]) if que == "person" and e.get("caja") else None
+                medio = escena is not None and NADIE <= escena < ALGUIEN + .3
                 ve, otra = None, que == "person" and repetida(numeros, camara, que, i, mirar, menos)
-                if (puntaje >= min(exigencias(gris, va)[0], exigencias(gris, 0)[0]) if que == "person" else va > 0 and que in mirada.QUE.values()) and (r := mirada.mirar(recorte)) is not None:
+                if (medio or puntaje >= min(exigencias(gris, va)[0], exigencias(gris, 0)[0]) if que == "person" else va > 0 and que in mirada.QUE.values()) and (r := mirada.mirar(recorte)) is not None:
                     ve = max((v[1] for v in r if v[0] == que), default=0)
-                vale_ = decidir(puntaje, gris, va, otra, ve) if que == "person" else va <= 0 or ve is not None and ve >= VISTA
-                opiniones[i] = {"persona": vale_, "parece": parece, "puntaje": round(puntaje, 3), "hora": ahora, "repetida": otra, "placa": ve, "nota": nota_de(que, vale_, va, puntaje, gris, otra, ve, parece)}
+                vale_ = decidir(puntaje, gris, va, otra, ve, escena) if que == "person" else va <= 0 or ve is not None and ve >= VISTA
+                opiniones[i] = {"persona": vale_, "parece": parece, "puntaje": round(puntaje, 3), "hora": ahora, "repetida": otra, "placa": ve, "escena": escena, "nota": nota_de(que, vale_, va, puntaje, gris, otra, ve, parece, escena)}
                 if que == "person":
                     aprender.intentar("INSERT OR REPLACE INTO miradas(id, hora, clip, placa) VALUES(?,?,?,?)", i, ahora, puntaje, ve)
                     if vale_:
                         olvidar(camara, que, i)  # con un recorte mejor resultó que sí era
-                    elif not es_persona(puntaje, gris):
+                    elif not es_persona(puntaje, gris) and not (escena or 0) >= NADIE:
                         recordar(camara, que, i, recorte)
                 elif vale_ and (nombre := aprender.nombre_de(numeros, camara, que, i)):
                     pedir(f"/events/{i}/nombre", {"nombre": nombre, "solo": True})
                 cambio = True
-                print(time.strftime("%H:%M:%S"), camara, que if vale_ else f"no es {que}, parece {parece}", round(puntaje, 3), "repetida" if otra else "", f"enseñado {va:+.2f}" if va else "", "" if ve is None else f"placa {ve}", flush=True)
+                print(time.strftime("%H:%M:%S"), camara, que if vale_ else f"no es {que}, parece {parece}", round(puntaje, 3), "repetida" if otra else "", f"enseñado {va:+.2f}" if va else "", "" if ve is None else f"placa {ve}", "" if escena is None else f"escena {escena}", flush=True)
         o = opiniones[i]
         if "start_time" not in e:  # todavía es una duda: no está en el Historial
             continue
@@ -302,6 +327,14 @@ def probar():
     assert not decidir(.14, False, 1, False, .5) and decidir(.14, False, 1, False, .55) and decidir(.15, False, 1, False, .42) and decidir(.09, False, 1, False, None) and not decidir(.08, False, 1, False, None)
     assert not decidir(.05, False, 0, False, .9) and decidir(.05, False, -1, False, .3) and not decidir(.03, False, -1, False, .9) and not decidir(.05, False, -1, False, .2)  # aflojar también tiene piso
     assert decidir(.12, False, 1 / 3, False, .1) is False and decidir(.12, False, 1 / 3, False, .42) and exigencias(False, 0) == (LIMITE, VISTA)
+    # la foto entera manda: ni CLIP ni el parecido con una falsa la discuten, salvo que una persona haya enseñado lo contrario
+    assert decidir(.01, False, 0, True, None, .6) and not decidir(.9, False, 0, False, .9, .19) and not decidir(.05, False, 1, False, .7, .8) and decidir(.05, False, 1, False, None, .9)
+    assert decidir(.05, False, 0, False, .8, .38) and not decidir(.05, False, 0, False, .68, .4) and decidir(.08, False, 0, False, .5, .3)
+    placa, caja = mirada.mirar, [.8, 0, 1, 1]
+    for r, k, da in ((None, caja, None), ([], caja, 0), ([], [.5, .5, .6, .6], None), ([("person", .9, [.79, 0, 1, .9])], caja, .9), ([("person", .9, [0, 0, .3, .9]), ("dog", .9, caja)], caja, 0), ([("person", .1, [.5, .5, .6, .6])], [.5, .5, .6, .6], None)):
+        mirada.mirar = lambda _: r
+        assert en_la_foto(b"", k) == da, (r, k)
+    mirada.mirar = placa
     assert avisar({**e, "sub_label": "Ana"}, {"a": {"persona": True, "mano": True}}, 101) and not avisar({**e, "sub_label": "Ana"}, {"a": {"persona": False, "mano": True}}, 101)
     assert not vale("x", 10) and vale("x", 15)
     import tempfile

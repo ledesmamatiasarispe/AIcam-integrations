@@ -37,7 +37,7 @@ def saltadas_de(q):
 
 def repaso(q):
     n, lista = saltadas_de(q), por_repasar(time.time())
-    listo = paginas.HECHO.get(q.get("hecho"), "")
+    listo = paginas.dicho(q.get("hecho"))
     if n >= len(lista):
         return marco("Repaso", f"""<p role="status" class="mensaje">{listo}</p><p class="vacio">{"No queda nada más por repasar. Salteaste " + str(len(lista)) + "." if lista else "No hay nada para repasar."}</p>
 <p class="botones">{'<a class="boton segundo" href="/repaso">Empezar de nuevo con las salteadas</a>' if lista else ""}<a class="boton segundo" href="/historial">Ir al historial</a></p>""", "/repaso")
@@ -271,6 +271,8 @@ def probar():
     eventos = [ev("1-a"), ev("2-b"), ev("3-c", descartada=True), ev("4-d", label="grito"), ev("5-e", label="bird"), ev("6-f", end_time=None), ev("7-a", data={"top_score": .8, "description": "Marcada a mano: era de verdad."}), ev("8-b", label="dog", caja=[0, 0, .1, .1])]
 
     def motor(ruta, metodo="GET", datos=None, **k):
+        if ruta == "faces":
+            return {"train": []}
         if metodo == "POST":
             mandados.append((ruta, json.loads(datos)))
             return {}

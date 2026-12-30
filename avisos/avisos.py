@@ -431,16 +431,39 @@ def pagina_ia():
 <script src="/avisos/ia.js"></script>""", "/avisos/ia")
 
 
+def donde_ignora(d):
+    """Lo mismo que se ve pintado de verde, en palabras. d: lo que contesta el motor."""
+    if d is None:
+        return "La cámara se acaba de mover o de prender. Probá de nuevo en unos segundos."
+    if not d["total"]:
+        return "No ignora nada: cualquier movimiento le llama la atención."
+    nombres = [["arriba a la izquierda", "arriba en el centro", "arriba a la derecha"], ["a la izquierda", "en el centro", "a la derecha"], ["abajo a la izquierda", "abajo en el centro", "abajo a la derecha"]]
+    lugares = sorted(((p, n) for f, g in zip(d["partes"], nombres) for p, n in zip(f, g) if p > 0), key=lambda x: -x[0])
+    cuanto = lambda p: "casi todo" if p > .85 else "la mayor parte" if p > .5 else "una parte" if p > .15 else "muy poco"
+    return f"Ignora el {max(round(100 * d['total']), 1)} % de la imagen. " + "; ".join(f"{n}, {cuanto(p)}" for p, n in lugares).capitalize() + "."
+
+
+def pagina_ignorado():
+    lista = ""
+    for n, c in paginas.motor("estado")["camaras"].items():
+        if c.get("apagada"):
+            continue
+        titulo = html.escape(c["titulo"])
+        lista += f'<section class="tarjeta"><h2>{titulo}</h2>' + (f'<p>{donde_ignora(paginas.motor("ignorado/" + n))}</p><img class="video" src="/api/{n}/latest.jpg?ignorado=1&amp;h=720&amp;t={time.time():.0f}" alt="{titulo}, con lo que ignora pintado de verde" width="1280" height="720">' if c.get("bien") else '<p class="vacio">Sin imagen en este momento.</p>') + "</section>"
+    return marco("Movimiento que se ignora", f"""<p class="ayuda">En lo pintado de verde algo se mueve seguido, como un árbol, y ese movimiento ya no llama la atención. Lo aprende solo, y si deja de moverse lo olvida al día siguiente.</p>
+<p class="ayuda">A las personas las busca igual en toda la imagen, pero en lo verde no se acerca a mirar cuando algo se mueve: alguien muy lejos puede costarle más. En una cámara que gira se muestra lo de adonde apunta ahora.</p><p><a class="boton segundo" href="/avisos/ignorado">Actualizar</a></p>{lista}""", "/avisos/ignorado")
+
+
 def pagina_caras():
     if not leer_grabacion()["caras"]:
         return cartel("Caras conocidas", "El reconocimiento de caras está apagado. Se prende en Avisos y horarios, en la parte de Grabación.",
                       '<a class="boton" href="/avisos/#grabacion">Ir a prenderlo</a>')
     return marco("Caras conocidas", """<p role="status" class="mensaje" id="mensaje"></p>
-<section class="tarjeta"><h2>Cargar una persona</h2><p class="ayuda">Una sola persona por foto, de frente y con buena luz. Conviene cargar varias. Pedile permiso antes: las fotos quedan solo en esta PC.</p>
+<section class="tarjeta"><h2>Cargar una persona con fotos</h2><p class="ayuda">No hace falta si ya la vio una cámara: alcanza con ponerle el nombre en su detección o en Caras sin nombre. Una sola persona por foto, de frente y con buena luz. Conviene cargar varias. Pedile permiso antes: las fotos quedan solo en esta PC.</p>
 <form id="cargar"><div class="fila"><label for="nombre">Nombre</label><input type="text" id="nombre" maxlength="40" autocomplete="off" required></div>
 <div class="fila"><label for="fotos">Fotos</label><input type="file" id="fotos" accept="image/*" multiple required></div><button>Cargar fotos</button></form></section>
 <section class="tarjeta"><h2>Personas cargadas</h2><p id="vacio">Todavía no hay ninguna.</p><ul class="lista" id="personas"></ul></section>
-<section class="tarjeta"><h2>Caras sin nombre</h2><p id="recortes"></p><p class="ayuda">Son caras que vieron las cámaras y no se reconocieron. Si es alguien cargado, elegí el nombre y la próxima vez se reconoce mejor. Se borran solas a los 30 días.</p>
+<section class="tarjeta"><h2>Caras sin nombre</h2><p id="recortes"></p><p class="ayuda">Son caras que vieron las cámaras y no se reconocieron. Escribí quién es, aunque sea alguien nuevo: queda como conocida, y las otras muy parecidas reciben el nombre solas. Se borran solas a los 30 días.</p><datalist id="conocidas"></datalist>
 <ul class="lista" id="sinnombre"></ul></section><script src="/avisos/caras.js"></script>""", "/avisos/caras")
 
 
@@ -909,7 +932,7 @@ class Web(BaseHTTPRequestHandler):
             return self.responder(pagina_buscados(q.get("texto", "")[:100]))
         if ruta == "/personas":
             return self.responder(paginas.personas(ingreso.personas(), usuario, q.get("quitar", "")))
-        propias = {"/avisos/": lambda: pagina(leer()), "/avisos": lambda: pagina(leer()), "/avisos/rondas": pagina_rondas, "/avisos/zonas": pagina_zonas, "/avisos/ia": pagina_ia, "/avisos/caras": pagina_caras, "/cuenta": lambda: paginas.cuenta(usuario, app="AIcamApp/" in self.headers.get("User-Agent", ""))}
+        propias = {"/avisos/": lambda: pagina(leer()), "/avisos": lambda: pagina(leer()), "/avisos/rondas": pagina_rondas, "/avisos/zonas": pagina_zonas, "/avisos/ia": pagina_ia, "/avisos/ignorado": pagina_ignorado, "/avisos/caras": pagina_caras, "/cuenta": lambda: paginas.cuenta(usuario, app="AIcamApp/" in self.headers.get("User-Agent", ""))}
         if ruta in propias:
             return self.responder(propias[ruta]())
         self.responder(cartel("No existe", "Esa página no existe.", '<a class="boton" href="/">Ir a las cámaras</a>'), 404)
@@ -1174,6 +1197,9 @@ def probar_caidas():
 
 
 def probar():
+    r = donde_ignora({"total": .3, "partes": [[.9, .2, 0], [.6, 0, 0], [0, 0, .01]]})
+    assert r == "Ignora el 30 % de la imagen. Arriba a la izquierda, casi todo; a la izquierda, la mayor parte; arriba en el centro, una parte; abajo a la derecha, muy poco.", r
+    assert "se acaba de mover" in donde_ignora(None) and "No ignora nada" in donde_ignora({"total": 0, "partes": []})
     acceso.permiso = "todo"
     assert centro("0.5", "1") == {"x": .5, "y": 1}
     for malo in (("nan", "0"), ("2", "0"), ("", "0")):
@@ -1337,7 +1363,7 @@ def probar_permisos():
             except OSError:
                 return
             s.wfile.write(json.dumps({"id": 1} if s.command == "POST" else {"estado": {"camaras": {"c1": cam, "c2": {**cam, "mueve": False, "vivo": "c2_vivo"}}}, "events": [ev], "filtros": {"nombres": [], "zonas": [], "sinver": 1}, "guardados": [{"id": 1, "camara": "c1", "desde": 1e9, "hasta": 1e9 + 9, "nombre": "", "evento": ev["id"], "caso": None}],
-                                      "movimiento/c2": {"mirado": 0, "ratos": []}, "clip/c1": {"archivo": "x.mp4"}, "actividad": {}, "conserva/c1": {"dias": 30, "hay": False}, "estadisticas": {"desde": 1, "inicio": None, "que": {}}}.get(r, {"grabado": [], "eventos": [], "movido": []} if r.startswith("linea") else [])).encode())
+                                      "movimiento/c2": {"mirado": 0, "ratos": []}, "clip/c1": {"archivo": "x.mp4"}, "actividad": {}, "faces": {"train": []}, "ignorado/c1": None, "ignorado/c2": {"total": 0, "partes": []}, "conserva/c1": {"dias": 30, "hay": False}, "estadisticas": {"desde": 1, "inicio": None, "que": {}}}.get(r, {"grabado": [], "eventos": [], "movido": []} if r.startswith("linea") else [])).encode())
 
         do_POST, log_message = do_GET, lambda *a: None
 

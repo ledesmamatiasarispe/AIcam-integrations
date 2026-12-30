@@ -896,6 +896,8 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["probar"]:
         probar()
     else:
+        import cv2
+        cv2.setNumThreads(4)  # que ubicarse no le saque procesador a la detección
         threading.Thread(target=escuchar, daemon=True).start()
         threading.Thread(target=opinion.vigilar, args=(escribir_json, actividad), daemon=True).start()
         threading.Thread(target=ThreadingHTTPServer(("", 8080), Pregunta).serve_forever, daemon=True).start()
